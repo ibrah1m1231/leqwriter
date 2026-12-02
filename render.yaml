@@ -1,0 +1,24 @@
+# Render Blueprint — New + > Blueprint, point it at this repo.
+services:
+  - type: web
+    name: frq-studio
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ANTHROPIC_API_KEY
+        sync: false            # Render asks you for this value when you create the Blueprint
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: frq-studio-db
+          property: connectionString
+
+databases:
+  - name: frq-studio-db
+    plan: free

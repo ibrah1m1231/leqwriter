@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FRQ Studio — AP Free-Response Practice</title>
+  <meta name="description" content="Practice AP LEQs, DBQs, SAQs, AAQs, EBQs and every free-response type. Timed, guided, and graded instantly by AI on the real AP rubric." />
+  <meta name="theme-color" content="#07060f" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23a78bfa'/><stop offset='1' stop-color='%2322d3ee'/></linearGradient></defs><rect width='64' height='64' rx='16' fill='url(%23g)'/><text x='32' y='44' font-family='Georgia' font-size='34' font-style='italic' text-anchor='middle' fill='white'>5</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <!-- Animated backdrop -->
+  <div class="backdrop" aria-hidden="true">
+    <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
+    <div class="grid-overlay"></div>
+    <div class="noise"></div>
+  </div>
+  <div class="cursor-glow" aria-hidden="true"></div>
+
+  <header class="nav">
+    <a href="#/" class="brand" aria-label="FRQ Studio home">
+      <span class="brand-mark">5</span>
+      <span class="brand-name">FRQ<span>Studio</span></span>
+    </a>
+    <nav class="nav-links">
+      <a href="#/" data-nav="home">Practice</a>
+      <a href="#/history" data-nav="history">History</a>
+    </nav>
+    <div class="nav-user" id="navUser"></div>
+  </header>
+
+  <main id="view" class="view"></main>
+
+  <div id="modalRoot"></div>
+  <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+  <canvas id="confetti" aria-hidden="true"></canvas>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
