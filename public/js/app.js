@@ -207,21 +207,42 @@ function placeInk(container) {
   ink.style.height = `${active.offsetHeight}px`;
 }
 
-// 3D tilt + spotlight
-function tilt(el, max = 7) {
-  el.addEventListener('mousemove', (e) => {
-    const r = el.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+// 3D tilt + spotlight (one style write per frame, rect cached on enter)
+const canHover = matchMedia('(hover: hover) and (pointer: fine)').matches;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function tilt(el, max = 6) {
+  if (!canHover || reduceMotion) return;
+  let rect = null, raf = 0, x = 0.5, y = 0.5;
+  const paint = () => {
+    raf = 0;
     el.style.setProperty('--mx', `${x * 100}%`);
     el.style.setProperty('--my', `${y * 100}%`);
-    el.style.transform = `rotateX(${(0.5 - y) * max}deg) rotateY(${(x - 0.5) * max}deg) translateY(-4px)`;
-  });
-  el.addEventListener('mouseleave', () => { el.style.transform = ''; });
+    el.style.transform = `perspective(1000px) rotateX(${(0.5 - y) * max}deg) rotateY(${(x - 0.5) * max}deg) translate3d(0, -4px, 0)`;
+  };
+  el.addEventListener('mouseenter', () => { rect = el.getBoundingClientRect(); });
+  el.addEventListener('mousemove', (e) => {
+    if (!rect) rect = el.getBoundingClientRect();
+    x = (e.clientX - rect.left) / rect.width; y = (e.clientY - rect.top) / rect.height;
+    if (!raf) raf = requestAnimationFrame(paint);
+  }, { passive: true });
+  el.addEventListener('mouseleave', () => { if (raf) cancelAnimationFrame(raf); raf = 0; rect = null; el.style.transform = ''; });
 }
 
-// Cursor glow
+// Cursor glow (transform only, at most once per frame)
 const glow = $('.cursor-glow');
-window.addEventListener('pointermove', (e) => { glow.style.setProperty('--cx', `${e.clientX}px`); glow.style.setProperty('--cy', `${e.clientY}px`); }, { passive: true });
+if (canHover && !reduceMotion) {
+  let gx = 0, gy = 0, graf = 0;
+  window.addEventListener('pointermove', (e) => {
+    gx = e.clientX; gy = e.clientY;
+    if (!graf) graf = requestAnimationFrame(() => { graf = 0; glow.style.transform = `translate3d(${gx}px, ${gy}px, 0)`; });
+  }, { passive: true });
+} else glow.style.display = 'none';
+
+// Pause the animated backdrop under full-screen overlays/modals and in hidden tabs
+const syncBg = () => document.body.classList.toggle('bg-paused', document.hidden || Boolean(document.querySelector('.overlay, .modal-back')));
+new MutationObserver(syncBg).observe(document.body, { childList: true });
+new MutationObserver(syncBg).observe($('#modalRoot'), { childList: true });
+document.addEventListener('visibilitychange', syncBg);
 
 // =========================================================================
 // HOME
@@ -593,9 +614,10 @@ function viewWrite() {
   const wc = $('#wc');
   wc.textContent = wordCount(editor.value);
   let saveT;
+  let wcRaf = 0;
   editor.addEventListener('input', () => {
     s.response = editor.value;
-    wc.textContent = wordCount(editor.value);
+    if (!wcRaf) wcRaf = requestAnimationFrame(() => { wcRaf = 0; wc.textContent = wordCount(editor.value); });
     $('#saved').style.opacity = .3;
     clearTimeout(saveT);
     saveT = setTimeout(() => { saveSession(); $('#saved').style.opacity = 1; }, 400);
@@ -630,11 +652,13 @@ function viewWrite() {
     }
     pauseBtn.textContent = s.running ? '⏸' : '▶';
   };
+  let shown = -1;
   const iv = setInterval(() => {
     const now = Date.now();
     if (s.running) { s.elapsed += (now - last) / 1000; if (Math.floor(s.elapsed) % 5 === 0) saveSession(); }
     last = now;
-    paint();
+    const sec = Math.floor(s.elapsed);
+    if (sec !== shown) { shown = sec; paint(); }
   }, 250);
   pauseBtn.onclick = () => { s.running = !s.running; saveSession(); paint(); toast(s.running ? 'Timer resumed' : 'Timer paused — no pausing on the real exam!'); };
   onLeave(() => { clearInterval(iv); s.running = false; saveSession(); });
