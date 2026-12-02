@@ -462,6 +462,11 @@ del.d { background: rgba(248,113,113,.12); color: #fca5a5; text-decoration: line
 .collapse .inner { padding: 0 24px 22px; }
 .pre { white-space: pre-wrap; font-size: 13.5px; color: var(--text-2); }
 
+/* upgrade-in-progress */
+.upg-status { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--cyan); margin-bottom: 14px; font-weight: 600; }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(34,211,238,.25); border-top-color: var(--cyan); animation: spin .8s linear infinite; flex: none; }
+.caret { display: inline-block; width: 8px; height: 1.1em; vertical-align: text-bottom; background: var(--cyan); margin-left: 2px; animation: blink 1s steps(2) infinite; }
+
 /* ---------- History ---------- */
 .stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin: 8px 0 22px; }
 .stat { padding: 18px 20px; }

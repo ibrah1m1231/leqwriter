@@ -9,7 +9,7 @@ const GRADE_EFFORT = process.env.AI_GRADE_EFFORT || 'medium';
 const USE_FALLBACKS = process.env.AI_FALLBACKS !== 'off';
 
 export const aiConfigured = Boolean(process.env.ANTHROPIC_API_KEY);
-// Without a key the AI runs in each visitor's browser via Puter.js (see public/js/ai-browser.js).
+// Without a key the AI runs in each visitor's browser via Pollinations, free with no key or login (see public/js/ai-browser.js).
 export const mockMode = !aiConfigured && process.env.MOCK_AI === 'on';
 
 const client = aiConfigured ? new Anthropic() : null;

@@ -191,7 +191,7 @@ app.delete('/api/attempts/:id', requireAuth, async (req, res) => {
   await store.deleteAttempt(req.user.id, req.params.id);
   res.json({ ok: true });
 });
-// Save an attempt that was graded in the browser (Puter.js mode)
+// Save an attempt that was graded in the browser (free Pollinations mode)
 const saveLimit = limiter(120, 'saving attempts');
 app.post('/api/attempts', requireAuth, saveLimit, async (req, res) => {
   const { sectionId, courseId, unitId, variantId } = req.body;
@@ -222,6 +222,22 @@ app.post('/api/attempts', requireAuth, saveLimit, async (req, res) => {
   res.json({ attempt });
 });
 
+// Attach the upgraded essay (written by a second browser-side AI call) to a saved attempt
+app.post('/api/attempts/:id/upgrade', requireAuth, saveLimit, async (req, res) => {
+  const a = await store.getAttempt(req.user.id, req.params.id);
+  if (!a) return res.status(404).json({ error: 'Not found' });
+  const revisedResponse = String(req.body.revisedResponse || '').slice(0, 60000);
+  if (!revisedResponse.trim()) return res.status(400).json({ error: 'Missing upgraded essay.' });
+  const notes = Array.isArray(req.body.revisionNotes) ? req.body.revisionNotes.slice(0, 20) : [];
+  a.grade = {
+    ...a.grade,
+    revisedResponse,
+    revisionNotes: notes.map((n) => ({ change: String(n?.change || '').slice(0, 500), why: String(n?.why || '').slice(0, 500) })).filter((n) => n.change),
+  };
+  await store.updateAttempt(req.user.id, a.id, a);
+  res.json({ attempt: a });
+});
+
 // Move guest attempts (kept in the browser) into the account
 app.post('/api/attempts/import', requireAuth, async (req, res) => {
   const list = Array.isArray(req.body.attempts) ? req.body.attempts.slice(0, 200) : [];
@@ -245,5 +261,5 @@ app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
 app.listen(PORT, () => {
   console.log(`AP FRQ Studio running on http://localhost:${PORT}`);
-  console.log(`AI: ${aiInfo.mode === 'server' ? `server (${aiInfo.model})` : aiInfo.mode === 'mock' ? 'demo/mock' : 'in-browser via Puter.js (no API key needed)'} · storage: ${store.kind}`);
+  console.log(`AI: ${aiInfo.mode === 'server' ? `server (${aiInfo.model})` : aiInfo.mode === 'mock' ? 'demo/mock' : 'in-browser via Pollinations (free, no API key or login)'} · storage: ${store.kind}`);
 });

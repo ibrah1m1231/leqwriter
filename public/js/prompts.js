@@ -1,4 +1,4 @@
-// Prompt builders + output schemas, shared by the browser (Puter.js mode) and the server (API-key mode).
+// Prompt builders + output schemas, shared by the browser (free Pollinations mode) and the server (API-key mode).
 import { COURSES, getSection, resolveSpec } from './data.js';
 
 // ---------------------------------------------------------------------------
@@ -148,7 +148,7 @@ function sectionSpecificGuide(section, courseId, spec) {
   return map[section.id] || '';
 }
 
-export function buildGenerateMessages({ sectionId, courseId, unitId, variantId, topic, source }) {
+export function buildGenerateMessages({ sectionId, courseId, unitId, variantId, topic, source }, { compact = false } = {}) {
   const section = getSection(sectionId);
   const course = COURSES[courseId];
   const spec = resolveSpec(sectionId, courseId, variantId);
@@ -176,34 +176,25 @@ Format requirements for this question type: ${sectionSpecificGuide(section, cour
 Stimulus requirements: ${STIMULUS_GUIDE[section.stimulus] || ''}
 
 Official rubric for this question type (scoringGuidelines must follow it and add prompt-specific acceptable answers/examples):
-${section.rubric}`;
+${section.rubric}${compact ? `
+
+LENGTH BUDGET (hard limit — your whole reply must stay under about 900 words or it will be cut off): each document/source at most 70 words; a single passage/article at most 380 words; scoringGuidelines at most 110 words; directions at most 40 words; 3–4 guidedHints of one short sentence each. Keep excerpts tight but authentic.` : ''}
+Variety seed: ${Math.random().toString(36).slice(2, 8)} (use it to pick a different angle each time).`;
 
   return { system, user };
 }
 
-export function buildGradeMessages({ sectionId, courseId, variantId, prompt, response, timeUsedSec }) {
+function gradeContext({ sectionId, courseId, variantId, prompt, timeUsedSec }) {
   const section = getSection(sectionId);
   const course = COURSES[courseId];
   const spec = resolveSpec(sectionId, courseId, variantId);
-
   const stimulusText = (prompt.stimulus || []).map((s) => {
     let t = `[${s.label}] ${s.title || ''}${s.attribution ? ` — ${s.attribution}` : ''}\n${s.content || ''}`;
     if (s.table) t += `\nTable: ${s.table.caption || ''}\n${s.table.headers.join(' | ')}\n${s.table.rows.map((r) => r.join(' | ')).join('\n')}`;
     return t;
   }).join('\n\n');
   const partsText = (prompt.parts || []).map((p) => `(${p.label}) ${p.text}`).join('\n');
-
-  const system = `You are a veteran College Board AP Reader and table leader for ${course.name}. You score student free responses exactly as they would be scored at the AP Reading: strictly by the official rubric, awarding a point only when the response meets the standard, but giving credit wherever it is earned (do not penalize grammar unless it obscures meaning; responses are first drafts written under time pressure). You then coach the student.
-
-Rules:
-- Score each rubric criterion separately. The sum of "earned" must equal "score"; the sum of "possible" must equal "maxScore".
-- Explanations must quote or reference the student's actual words.
-- "annotations[].quote" MUST be copied verbatim from the student response (exact characters, including punctuation) so it can be highlighted. Choose 5–12 meaningful spans: the thesis, strong evidence, weak or vague claims, factual errors, missed analysis.
-- "revisedResponse" is an upgraded version of THE STUDENT'S OWN response that would earn full (or near-full) credit. Keep the student's structure, voice and as much of their original wording as possible; fix errors, sharpen the thesis, add missing evidence/analysis/contextualization/complexity, and expand where needed. Do not rewrite from scratch — the student will view a word-level diff between their original and your revision, so unchanged sentences should stay identical. Keep paragraph breaks (\\n\\n). If the response is blank or off-topic, write a model response instead.
-- revisionNotes: list the most important changes and why each earns points.
-- Address the student as "you". Be encouraging but honest.`;
-
-  const user = `QUESTION TYPE: ${spec.label}${spec.variantName ? ` — ${spec.variantName}` : ''} (${course.name})
+  const head = `QUESTION TYPE: ${spec.label}${spec.variantName ? ` — ${spec.variantName}` : ''} (${course.name})
 Time used: ${Math.round((timeUsedSec || 0) / 60)} of ${spec.minutes} minutes.
 
 === OFFICIAL RUBRIC ===
@@ -220,17 +211,77 @@ ${prompt.directions || ''}
 ${prompt.prompt}
 ${partsText}
 
-${stimulusText ? `=== STIMULUS ===\n${stimulusText}\n` : ''}
-=== STUDENT RESPONSE ===
-<student_response>
-${response}
-</student_response>
+${stimulusText ? `=== STIMULUS ===\n${stimulusText}\n` : ''}`;
+  const reader = `You are a veteran College Board AP Reader and table leader for ${course.name}. You score student free responses exactly as they would be scored at the AP Reading: strictly by the official rubric, awarding a point only when the response meets the standard, but giving credit wherever it is earned (do not penalize grammar unless it obscures meaning; responses are first drafts written under time pressure).`;
+  return { head, reader };
+}
+
+const SCORE_RULES = `- Score each rubric criterion separately. The sum of "earned" must equal "score"; the sum of "possible" must equal "maxScore".
+- Explanations must quote or reference the student's actual words.
+- "annotations[].quote" MUST be copied verbatim from the student response (exact characters, including punctuation) so it can be highlighted. Choose meaningful spans: the thesis, strong evidence, weak or vague claims, factual errors, missed analysis.
+- Address the student as "you". Be encouraging but honest.`;
+
+const REVISION_RULES = `- The upgraded version must be THE STUDENT'S OWN response improved to earn full (or near-full) credit. Keep the student's structure, voice and as much of their original wording as possible; fix errors, sharpen the thesis, add missing evidence/analysis/contextualization/complexity, and expand where needed. Do not rewrite from scratch — the student will view a word-level diff between their original and your revision, so unchanged sentences should stay identical. Keep paragraph breaks. If the response is blank or off-topic, write a model response instead.`;
+
+/**
+ * phase "full"    → one JSON object with score + revision (server mode, large outputs)
+ * phase "score"   → compact JSON without revisedResponse/revisionNotes (free browser mode)
+ * phase "upgrade" → plain text: revised essay, then ===NOTES=== lines (free browser mode)
+ */
+export function buildGradeMessages(opts, { phase = 'full', feedback = null } = {}) {
+  const { head, reader } = gradeContext(opts);
+  const studentBlock = `=== STUDENT RESPONSE ===\n<student_response>\n${opts.response}\n</student_response>`;
+
+  if (phase === 'upgrade') {
+    const system = `${reader} Now you are coaching: rewrite the student's response so it would earn full credit.\n\nRules:\n${REVISION_RULES}`;
+    const user = `${head}${studentBlock}
+${feedback ? `\n=== READER FEEDBACK TO ADDRESS ===\n${feedback}\n` : ''}
+OUTPUT FORMAT (plain text, no JSON, no markdown headings):
+1. The full upgraded response.
+2. Then a line containing only ===NOTES===
+3. Then 2–4 lines, each "- <what you changed> :: <why it earns points>".
+Keep the upgraded response under 650 words.`;
+    return { system, user };
+  }
+
+  const compact = phase === 'score';
+  const system = `${reader} You then coach the student.
+
+Rules:
+${SCORE_RULES}${compact ? `
+- Be concise: each rubric explanation at most 2 sentences; 5–8 annotations with one-sentence comments; 2–4 strengths and 2–4 improvements of one sentence each; summary 2–3 sentences.` : `
+- Choose 5–12 annotations.
+- "revisedResponse": an upgraded version of the student's response.
+${REVISION_RULES.replace('- The upgraded version', '  The upgraded version')}
+- revisionNotes: list the most important changes and why each earns points.`}`;
+  const user = `${head}${studentBlock}
 
 Score this response now.`;
-
   return { system, user };
 }
 
+export const GRADE_SCORE_SCHEMA = {
+  ...GRADE_SCHEMA,
+  required: GRADE_SCHEMA.required.filter((k) => k !== 'revisedResponse' && k !== 'revisionNotes'),
+  properties: Object.fromEntries(Object.entries(GRADE_SCHEMA.properties).filter(([k]) => k !== 'revisedResponse' && k !== 'revisionNotes')),
+};
+
+export function parseUpgrade(text) {
+  const t = String(text || '').replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/, '').trim();
+  const [essay, notes = ''] = t.split(/\n?\s*===\s*NOTES\s*===\s*\n?/i);
+  return {
+    revisedResponse: essay.trim(),
+    revisionNotes: notes.split('\n').map((l) => l.replace(/^\s*[-*•\d.]+\s*/, '').trim()).filter(Boolean).map((l) => {
+      const [change, why = ''] = l.split(/\s*::\s*/);
+      return { change: change.trim(), why: why.trim() };
+    }).filter((n) => n.change),
+  };
+}
+
+export function feedbackFor(grade) {
+  const missed = (grade.rubric || []).filter((r) => r.earned < r.possible).map((r) => `- ${r.criterion} (${r.earned}/${r.possible}): ${r.explanation}`);
+  return [...missed, ...(grade.improvements || []).map((x) => `- ${x}`)].join('\n');
+}
 
 // ---------------------------------------------------------------------------
 // Helpers for models without native structured outputs (browser mode)

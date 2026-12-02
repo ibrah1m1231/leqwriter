@@ -73,6 +73,9 @@ async function createPgStore() {
     async deleteAttempt(userId, id) {
       await pool.query('DELETE FROM attempts WHERE user_id = $1 AND id = $2', [userId, id]);
     },
+    async updateAttempt(userId, id, data) {
+      await pool.query('UPDATE attempts SET data = $3 WHERE user_id = $1 AND id = $2', [userId, id, data]);
+    },
   };
 }
 
@@ -110,6 +113,10 @@ function createFileStore() {
     },
     async getAttempt(userId, id) { return db.attempts.find((a) => a.userId === userId && a.id === id)?.data || null; },
     async deleteAttempt(userId, id) { db.attempts = db.attempts.filter((a) => !(a.userId === userId && a.id === id)); await save(); },
+    async updateAttempt(userId, id, data) {
+      const row = db.attempts.find((a) => a.userId === userId && a.id === id);
+      if (row) { row.data = data; await save(); }
+    },
   };
 }
 

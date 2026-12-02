@@ -36,19 +36,23 @@ Open http://localhost:3000.
 
 ## How the AI works (no API key)
 
-By default the AI runs **in the visitor's browser** through [Puter.js](https://puter.com), a free "user-pays" AI service:
+By default the AI runs **from the visitor's browser** using [Pollinations](https://pollinations.ai)' free anonymous tier. There's no API key, no sign-up, and no login for you or your visitors.
 
-- The first time someone generates a prompt, the site asks them to **connect the free AI**. That's a one-click Puter sign-in or sign-up popup, and it happens once per browser.
-- AI usage counts against **that visitor's free Puter allowance**, so you need no API key and pay nothing.
-- `public/js/ai-browser.js` tries Claude models first (`claude-sonnet-4-5`, `claude-sonnet-4`, `claude-3-7-sonnet`), then `gpt-4o`, then Puter's default model, and remembers whichever works. Edit `MODELS` there to change the order.
-- Results are saved to the visitor's account through `POST /api/attempts`, or to the browser in guest mode.
+- Requests go straight from each visitor's browser to `text.pollinations.ai`, so every visitor uses their own per-IP free allowance. Routing them through your Render server would make all visitors share one IP.
+- The free tier caps each reply at about 1,500 tokens and allows roughly one long reply every 45 seconds per IP. The app splits grading into two calls to fit:
+  1. score, rubric, feedback and annotations, which appear right away
+  2. the upgraded essay, written in the background and shown live on the results page
+- If Pollinations asks the visitor to wait, the app shows a countdown and retries automatically.
+- Every request carries a random `seed`, so identical requests don't return cached answers.
+
+The free tier is a public community service with no uptime guarantee. If it ever goes away or gets too slow, set `ANTHROPIC_API_KEY` (see below) and the site switches to server-side AI without any code changes.
 
 What the AI does (prompt builders and schemas live in `public/js/prompts.js`):
 
 - **Generate:** writes an exam-accurate prompt plus stimulus (DBQ documents, AAQ study, EBQ and Synthesis sources, passages, data tables, code), hidden scoring guidelines, and guided-mode hints. Past-exam prompts are recalled from released College Board FRQs. If the model can't recall one accurately, it writes an original and labels it that way.
 - **Grade:** scores against the official rubric plus the prompt-specific guidelines, then returns annotations (exact quotes, which the browser highlights), and a revision that keeps your wording so the diff stays readable. Output streams in, so the score appears as soon as it's decided.
 
-**Optional server mode:** if you set `ANTHROPIC_API_KEY` on the server, the AI runs there instead (Claude Opus 5.5 with structured outputs and per-user rate limits), and visitors don't need a Puter account.
+**Optional server mode:** if you set `ANTHROPIC_API_KEY` on the server, the AI runs there instead (Claude Opus 5.5 with structured outputs and per-user rate limits), and visitors share your rate limits instead of Pollinations'.
 
 ## Project layout
 
@@ -59,7 +63,7 @@ server/db.js         Postgres store (or JSON-file fallback)
 server/mock.js       Placeholder AI for UI development (MOCK_AI=on)
 public/index.html    App shell + animated backdrop
 public/css/styles.css
-public/js/ai-browser.js  Free in-browser AI via Puter.js (default)
+public/js/ai-browser.js  Free in-browser AI via Pollinations (default)
 public/js/prompts.js Prompt builders, schemas, output validation (shared)
 public/js/data.js    Courses, units, question types, rubrics, guided templates (shared with server)
 public/js/app.js     SPA: router, views, timer, grading stream, history, auth

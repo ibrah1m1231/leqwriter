@@ -477,7 +477,6 @@ async function generate(section, setup) {
     const ok = await confirmModal({ title: 'Replace your draft?', body: 'You have an unfinished response. Starting a new prompt will discard it.', ok: 'Start new', danger: true });
     if (!ok) return;
   }
-  if (!(await ensureAI())) return;
   const prefs = storage.get(KEYS.prefs, {});
   prefs[section.id] = { courseId: setup.courseId, unitId: setup.unitId, variantId: setup.variantId };
   Object.assign(prefs, { source: setup.source, mode: setup.mode, timed: setup.timed });
@@ -490,11 +489,16 @@ async function generate(section, setup) {
     <div class="loader-sub">${esc(COURSES[setup.courseId].short)} · ${esc(section.name)}${setup.topic ? ` · “${esc(setup.topic)}”` : ''}</div></div>`;
   document.body.appendChild(overlay);
   let mi = 0;
-  const iv = setInterval(() => { mi = Math.min(mi + 1, GEN_MSGS.length - 1); $('#lmsg', overlay).innerHTML = `<span>${GEN_MSGS[mi]}</span>`; }, 2600);
+  let waiting = false;
+  const iv = setInterval(() => { if (waiting) return; mi = Math.min(mi + 1, GEN_MSGS.length - 1); $('#lmsg', overlay).innerHTML = `<span>${GEN_MSGS[mi]}</span>`; }, 2600);
+  const onWait = (sec) => {
+    waiting = sec > 0;
+    $('#lmsg', overlay).textContent = sec > 0 ? `Free AI is cooling down… starting in ${sec}s` : GEN_MSGS[mi];
+  };
   try {
     const genBody = { sectionId: section.id, courseId: setup.courseId, unitId: setup.unitId, variantId: setup.variantId, topic: setup.topic.trim().slice(0, 200), source: setup.source };
     const prompt = aiMode() === 'browser'
-      ? await browserAI.generatePrompt(genBody)
+      ? await browserAI.generatePrompt(genBody, { onWait })
       : (await api('/api/generate', { method: 'POST', body: genBody })).prompt;
     const spec = resolveSpec(section.id, setup.courseId, setup.variantId);
     state.session = {
@@ -706,7 +710,6 @@ function wireGuide(section, s, editor) {
 const STAGES = ['Reading', 'Applying rubric', 'Annotating', 'Writing upgrade', 'Finalizing'];
 
 async function gradeSession(s) {
-  if (!(await ensureAI())) return;
   const overlay = document.createElement('div');
   overlay.className = 'overlay';
   overlay.innerHTML = `<div class="grading-box glass">
@@ -751,7 +754,8 @@ async function gradeSession(s) {
   try {
     let result;
     if (aiMode() === 'browser') {
-      const grade = await browserAI.gradeResponse(body, onDelta);
+      const onWait = (sec) => { $('#eSum', overlay).textContent = sec > 0 ? `Free AI is cooling down — grading starts in ${sec}s…` : 'Reading every sentence against the official rubric…'; };
+      const grade = await browserAI.gradeScore(body, { onDelta, onWait });
       result = await saveBrowserAttempt(body, grade);
     } else {
       result = await streamServerGrade(body, onDelta);
@@ -771,6 +775,7 @@ async function gradeSession(s) {
     await new Promise((r) => setTimeout(r, 450));
     overlay.remove();
     location.hash = `#/result/${attempt.id}`;
+    if (aiMode() === 'browser') startUpgrade(attempt);
   } catch (e) {
     overlay.remove();
     toast(e.message, 'error', 7000);
@@ -821,35 +826,40 @@ async function saveBrowserAttempt(body, grade) {
   return { attempt, saved: false };
 }
 
-// Browser mode needs the visitor connected to Puter (free) before the first AI call.
-async function ensureAI() {
-  if (aiMode() !== 'browser') return true;
-  if (await browserAI.isConnected()) return true;
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
-    const m = openModal(`
-      <button class="icon-btn close" data-close aria-label="Close">✕</button>
-      <div style="font-size:44px;margin-bottom:6px">⚡</div>
-      <div class="eyebrow">One-time setup · free</div>
-      <h2 style="margin-top:8px">Connect the free AI</h2>
-      <p class="sub">FRQ Studio uses <b>Puter</b>'s free AI, so there's no API key and nothing to pay. Click below and sign in or create a free Puter account in the popup. You only do this once per browser.</p>
-      <button class="btn btn-primary btn-lg" id="connectAI">Connect free AI</button>
-      <div class="form-err" id="connErr" style="margin-top:10px;text-align:center"></div>
-      <p class="alt" style="font-size:12px">AI usage counts against your own free Puter allowance.</p>`, { onClose: () => done(false) });
-    $('#connectAI', m.el).onclick = async () => {
-      const btn = $('#connectAI', m.el);
-      btn.disabled = true; btn.textContent = 'Waiting for Puter…';
-      try {
-        const ok = await browserAI.connect();
-        if (ok) { $('#modalRoot').innerHTML = ''; toast('AI connected ✓'); done(true); return; }
-        throw new Error('Sign-in was not completed.');
-      } catch (e) {
-        $('#connErr', m.el).textContent = e?.message || 'Could not connect. Allow popups for this site and try again.';
-        btn.disabled = false; btn.textContent = 'Try again';
-      }
-    };
+// Browser mode writes the upgraded essay as a second, background AI call (the free tier caps reply length).
+const upgrades = new Map(); // attemptId -> { running, text, wait, error }
+
+function startUpgrade(attempt) {
+  if (upgrades.get(attempt.id)?.running) return;
+  const job = { running: true, text: '', wait: 0, error: null };
+  upgrades.set(attempt.id, job);
+  const notify = () => state.onUpgrade?.(attempt.id);
+  browserAI.gradeUpgrade(attempt, attempt.grade, {
+    onDelta: (d) => { job.text += d; job.wait = 0; notify(); },
+    onWait: (sec) => { job.wait = sec; notify(); },
+  }).then(async (u) => {
+    attempt.grade.revisedResponse = u.revisedResponse;
+    attempt.grade.revisionNotes = u.revisionNotes;
+    job.running = false;
+    await persistUpgrade(attempt);
+    notify();
+  }).catch((e) => {
+    job.running = false;
+    job.error = e.message || 'Couldn\'t write the upgraded version.';
+    notify();
   });
+}
+
+async function persistUpgrade(a) {
+  state.cache.set(a.id, a);
+  const guest = storage.get(KEYS.guest, []);
+  const i = guest.findIndex((x) => x.id === a.id);
+  if (i >= 0) { guest[i] = a; storage.set(KEYS.guest, guest); return; }
+  if (state.auth) {
+    try {
+      await api(`/api/attempts/${a.id}/upgrade`, { method: 'POST', body: { revisedResponse: a.grade.revisedResponse, revisionNotes: a.grade.revisionNotes } });
+    } catch (e) { toast(`Couldn't save the upgraded essay: ${e.message}`, 'error'); }
+  }
 }
 
 // =========================================================================
@@ -989,22 +999,51 @@ async function viewResult(id) {
       }));
     },
     diff() {
+      if (!g.revisedResponse) return pending();
       const d = renderDiff(a.response, g.revisedResponse || '');
       extra.innerHTML = `<span class="diff-stats"><span><b class="g">+${d.added}</b> words added</span><span><b class="r">−${d.removed}</b> removed</span></span>`;
       ebody.innerHTML = `<div class="legend"><span><i style="background:rgba(52,211,153,.5)"></i>Added / upgraded</span><span><i style="background:rgba(248,113,113,.5)"></i>Removed from your original</span></div>
         <div class="essay-body"><div class="essay-text">${d.html}</div><div class="essay-side">${notesHtml()}</div></div>`;
     },
     up() {
+      if (!g.revisedResponse) return pending();
       extra.innerHTML = '<button class="btn btn-ghost btn-sm" id="copyUp">Copy</button>';
       ebody.innerHTML = `<div class="essay-body"><div class="essay-text">${esc(g.revisedResponse || '')}</div><div class="essay-side">${notesHtml()}</div></div>`;
       $('#copyUp').onclick = async () => { try { await navigator.clipboard.writeText(g.revisedResponse || ''); toast('Upgraded essay copied'); } catch { toast('Copy failed', 'error'); } };
     },
   };
+  function pending() {
+    const job = upgrades.get(a.id);
+    extra.innerHTML = '';
+    if (job?.running) {
+      const live = job.text.split(/\n?\s*===\s*NOTES/i)[0];
+      ebody.innerHTML = `<div class="essay-body"><div class="essay-text">
+          <div class="upg-status"><span class="spin"></span>${job.wait > 0 ? `Free AI is cooling down — your upgrade starts in ${job.wait}s` : 'Writing your upgraded essay…'}</div>${esc(live)}<span class="caret"></span></div>
+        <div class="essay-side"><p class="muted" style="font-size:13px">The upgraded version keeps your wording where it works and adds what the rubric is missing. Notes appear when it's done.</p></div></div>`;
+    } else {
+      ebody.innerHTML = `<div class="empty"><div class="big">✨</div>
+        <p class="muted">${job?.error ? esc(job.error) : 'No upgraded version yet.'}</p>
+        <button class="btn btn-primary" id="doUpgrade">${job?.error ? 'Try again' : 'Write upgraded version'}</button></div>`;
+      $('#doUpgrade').onclick = () => { startUpgrade(a); pending(); };
+    }
+  }
+  let current = 'ann', raf = 0;
   $$('#etabs .tab').forEach((b) => (b.onclick = () => {
     $$('#etabs .tab').forEach((x) => x.classList.toggle('active', x === b));
-    tabs[b.dataset.tab]();
+    current = b.dataset.tab;
+    tabs[current]();
   }));
   tabs.ann();
+  state.onUpgrade = (uid) => {
+    if (uid !== a.id || raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const job = upgrades.get(a.id);
+      if (current !== 'ann') tabs[current]();
+      else if (job && !job.running && g.revisedResponse && !job.toasted) { job.toasted = true; toast('✨ Your upgraded essay is ready — see the other tabs.'); }
+    });
+  };
+  onLeave(() => { state.onUpgrade = null; });
 }
 
 // =========================================================================
@@ -1102,7 +1141,6 @@ async function viewHistory() {
 (async function boot() {
   renderNav();
   try { state.config = await api('/api/config'); } catch { /* offline */ }
-  if (aiMode() === 'browser') browserAI.loadPuter().catch(() => { /* surfaced when the AI is first used */ });
   if (state.auth) {
     try { const { user } = await api('/api/auth/me'); state.auth.user = user; storage.set(KEYS.auth, state.auth); renderNav(); } catch { /* handled */ }
   }
