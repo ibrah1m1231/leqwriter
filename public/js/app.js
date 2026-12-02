@@ -3,6 +3,7 @@ import {
   $, $$, esc, fmtTime, timeAgo, wordCount, storage, toast, scoreColor, ring,
   renderDiff, renderAnnotated, confetti, countUp,
 } from './util.js';
+import * as browserAI from './ai-browser.js';
 
 // =========================================================================
 // State
@@ -19,6 +20,7 @@ let cleanups = [];
 const onLeave = (fn) => cleanups.push(fn);
 const hueOf = (section) => CATEGORIES.find((c) => c.id === section.category)?.hue ?? 265;
 const saveSession = () => (state.session ? storage.set(KEYS.session, state.session) : storage.del(KEYS.session));
+const aiMode = () => state.config?.ai?.mode || 'browser';
 
 // =========================================================================
 // API
@@ -252,7 +254,7 @@ function viewHome() {
         <div class="hero-stat"><strong>✦</strong> guided & normal modes</div>
       </div>
     </section>
-    ${state.config?.ai?.mock ? '<div class="demo-banner">Demo mode: no <code>ANTHROPIC_API_KEY</code> is set on the server, so prompts and grades are placeholders.</div>' : ''}
+    ${aiMode() === 'mock' ? '<div class="demo-banner">Demo mode (MOCK_AI=on): prompts and grades are placeholders.</div>' : ''}
     ${resume}
     <section id="types">
       <div class="section-head">
@@ -475,6 +477,7 @@ async function generate(section, setup) {
     const ok = await confirmModal({ title: 'Replace your draft?', body: 'You have an unfinished response. Starting a new prompt will discard it.', ok: 'Start new', danger: true });
     if (!ok) return;
   }
+  if (!(await ensureAI())) return;
   const prefs = storage.get(KEYS.prefs, {});
   prefs[section.id] = { courseId: setup.courseId, unitId: setup.unitId, variantId: setup.variantId };
   Object.assign(prefs, { source: setup.source, mode: setup.mode, timed: setup.timed });
@@ -489,10 +492,10 @@ async function generate(section, setup) {
   let mi = 0;
   const iv = setInterval(() => { mi = Math.min(mi + 1, GEN_MSGS.length - 1); $('#lmsg', overlay).innerHTML = `<span>${GEN_MSGS[mi]}</span>`; }, 2600);
   try {
-    const { prompt } = await api('/api/generate', {
-      method: 'POST',
-      body: { sectionId: section.id, courseId: setup.courseId, unitId: setup.unitId, variantId: setup.variantId, topic: setup.topic, source: setup.source },
-    });
+    const genBody = { sectionId: section.id, courseId: setup.courseId, unitId: setup.unitId, variantId: setup.variantId, topic: setup.topic.trim().slice(0, 200), source: setup.source };
+    const prompt = aiMode() === 'browser'
+      ? await browserAI.generatePrompt(genBody)
+      : (await api('/api/generate', { method: 'POST', body: genBody })).prompt;
     const spec = resolveSpec(section.id, setup.courseId, setup.variantId);
     state.session = {
       sectionId: section.id, courseId: setup.courseId, unitId: setup.unitId, variantId: setup.variantId,
@@ -703,6 +706,7 @@ function wireGuide(section, s, editor) {
 const STAGES = ['Reading', 'Applying rubric', 'Annotating', 'Writing upgrade', 'Finalizing'];
 
 async function gradeSession(s) {
+  if (!(await ensureAI())) return;
   const overlay = document.createElement('div');
   overlay.className = 'overlay';
   overlay.innerHTML = `<div class="grading-box glass">
@@ -722,49 +726,35 @@ async function gradeSession(s) {
   const pbar = $('#pbar', overlay);
   const creep = setInterval(() => { if (!buf) { fakeP = Math.min(fakeP + 0.6, 12); pbar.style.width = `${fakeP}%`; } }, 400);
 
-  try {
-    const res = await api('/api/grade', {
-      method: 'POST', raw: true,
-      body: {
-        sectionId: s.sectionId, courseId: s.courseId, unitId: s.unitId, variantId: s.variantId,
-        mode: s.mode, topic: s.topic, timed: s.timed, prompt: s.prompt, response: s.response, timeUsedSec: Math.round(s.elapsed),
-      },
-    });
-    if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || `Grading failed (${res.status})`); }
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let pending = '', result = null;
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      pending += dec.decode(value, { stream: true });
-      let nl;
-      while ((nl = pending.indexOf('\n')) >= 0) {
-        const line = pending.slice(0, nl); pending = pending.slice(nl + 1);
-        if (!line.trim()) continue;
-        const msg = JSON.parse(line);
-        if (msg.t === 'delta') {
-          buf += msg.d;
-          pbar.style.width = `${Math.max(fakeP, Math.min(97, 12 + (buf.length / expected) * 85))}%`;
-          const k = buf.includes('"revisionNotes"') ? 4 : buf.includes('"revisedResponse"') ? 3 : buf.includes('"annotations"') ? 2 : 1;
-          if (k !== stage) { stage = k; setStage(k); }
-          if (!scoreShown) {
-            const m = buf.match(/"score"\s*:\s*(\d+)\s*,\s*"maxScore"\s*:\s*(\d+)/);
-            if (m) {
-              scoreShown = true;
-              const el = $('#eScore', overlay);
-              el.innerHTML = `<span class="grad-text">${m[1]}</span><span class="muted" style="font-size:24px"> / ${m[2]}</span>`;
-              el.animate([{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'none' }], { duration: 600, easing: 'cubic-bezier(.22,1,.36,1)' });
-            }
-          }
-          const sm = buf.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)/);
-          if (sm) { try { $('#eSum', overlay).textContent = JSON.parse(`"${sm[1].replace(/\\$/, '')}"`); } catch { /* partial escape */ } }
-        } else if (msg.t === 'done') {
-          result = msg;
-        } else if (msg.t === 'error') {
-          throw new Error(msg.error);
-        }
+  const body = {
+    sectionId: s.sectionId, courseId: s.courseId, unitId: s.unitId, variantId: s.variantId,
+    mode: s.mode, topic: s.topic, timed: s.timed, prompt: s.prompt, response: s.response, timeUsedSec: Math.round(s.elapsed),
+  };
+  const onDelta = (d) => {
+    if (d === '\u0000reset') { buf = ''; return; }
+    buf += d;
+    pbar.style.width = `${Math.max(fakeP, Math.min(97, 12 + (buf.length / expected) * 85))}%`;
+    const k = buf.includes('"revisionNotes"') ? 4 : buf.includes('"revisedResponse"') ? 3 : buf.includes('"annotations"') ? 2 : 1;
+    if (k !== stage) { stage = k; setStage(k); }
+    if (!scoreShown) {
+      const m = buf.match(/"score"\s*:\s*(\d+)\s*,\s*"maxScore"\s*:\s*(\d+)/);
+      if (m) {
+        scoreShown = true;
+        const el = $('#eScore', overlay);
+        el.innerHTML = `<span class="grad-text">${m[1]}</span><span class="muted" style="font-size:24px"> / ${m[2]}</span>`;
+        el.animate([{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'none' }], { duration: 600, easing: 'cubic-bezier(.22,1,.36,1)' });
       }
+    }
+    const sm = buf.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)/);
+    if (sm) { try { $('#eSum', overlay).textContent = JSON.parse(`"${sm[1].replace(/\\$/, '')}"`); } catch { /* partial escape */ } }
+  };
+  try {
+    let result;
+    if (aiMode() === 'browser') {
+      const grade = await browserAI.gradeResponse(body, onDelta);
+      result = await saveBrowserAttempt(body, grade);
+    } else {
+      result = await streamServerGrade(body, onDelta);
     }
     if (!result) throw new Error('Grading was interrupted. Your draft is safe — try submitting again.');
     pbar.style.width = '100%';
@@ -787,6 +777,79 @@ async function gradeSession(s) {
   } finally {
     clearInterval(creep);
   }
+}
+
+async function streamServerGrade(body, onDelta) {
+  const res = await api('/api/grade', { method: 'POST', raw: true, body });
+  if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || `Grading failed (${res.status})`); }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let pending = '', result = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    pending += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = pending.indexOf('\n')) >= 0) {
+      const line = pending.slice(0, nl); pending = pending.slice(nl + 1);
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      if (msg.t === 'delta') onDelta(msg.d);
+      else if (msg.t === 'done') result = msg;
+      else if (msg.t === 'error') throw new Error(msg.error);
+    }
+  }
+  return result;
+}
+
+// Browser-mode grading: save to the account if logged in, otherwise build the attempt locally.
+async function saveBrowserAttempt(body, grade) {
+  if (state.auth) {
+    try {
+      const { attempt } = await api('/api/attempts', { method: 'POST', body: { ...body, grade } });
+      return { attempt, saved: true };
+    } catch (e) {
+      toast(`Graded, but couldn't save to your account (${e.message}). Kept in this browser.`, 'error', 6000);
+    }
+  }
+  const spec = resolveSpec(body.sectionId, body.courseId, body.variantId);
+  const attempt = {
+    id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    ...body, unitId: body.unitId || 'any', variantId: body.variantId || null,
+    timeLimitSec: spec.minutes * 60, grade, createdAt: new Date().toISOString(),
+  };
+  return { attempt, saved: false };
+}
+
+// Browser mode needs the visitor connected to Puter (free) before the first AI call.
+async function ensureAI() {
+  if (aiMode() !== 'browser') return true;
+  if (await browserAI.isConnected()) return true;
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    const m = openModal(`
+      <button class="icon-btn close" data-close aria-label="Close">✕</button>
+      <div style="font-size:44px;margin-bottom:6px">⚡</div>
+      <div class="eyebrow">One-time setup · free</div>
+      <h2 style="margin-top:8px">Connect the free AI</h2>
+      <p class="sub">FRQ Studio uses <b>Puter</b>'s free AI, so there's no API key and nothing to pay. Click below and sign in or create a free Puter account in the popup. You only do this once per browser.</p>
+      <button class="btn btn-primary btn-lg" id="connectAI">Connect free AI</button>
+      <div class="form-err" id="connErr" style="margin-top:10px;text-align:center"></div>
+      <p class="alt" style="font-size:12px">AI usage counts against your own free Puter allowance.</p>`, { onClose: () => done(false) });
+    $('#connectAI', m.el).onclick = async () => {
+      const btn = $('#connectAI', m.el);
+      btn.disabled = true; btn.textContent = 'Waiting for Puter…';
+      try {
+        const ok = await browserAI.connect();
+        if (ok) { $('#modalRoot').innerHTML = ''; toast('AI connected ✓'); done(true); return; }
+        throw new Error('Sign-in was not completed.');
+      } catch (e) {
+        $('#connErr', m.el).textContent = e?.message || 'Could not connect. Allow popups for this site and try again.';
+        btn.disabled = false; btn.textContent = 'Try again';
+      }
+    };
+  });
 }
 
 // =========================================================================
@@ -1039,6 +1102,7 @@ async function viewHistory() {
 (async function boot() {
   renderNav();
   try { state.config = await api('/api/config'); } catch { /* offline */ }
+  if (aiMode() === 'browser') browserAI.loadPuter().catch(() => { /* surfaced when the AI is first used */ });
   if (state.auth) {
     try { const { user } = await api('/api/auth/me'); state.auth.user = user; storage.set(KEYS.auth, state.auth); renderNav(); } catch { /* handled */ }
   }

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createStore } from './server/db.js';
 import { generatePrompt, gradeResponse, describeAiError, aiInfo } from './server/ai.js';
 import { COURSES, getSection, getVariants, resolveSpec } from './public/js/data.js';
+import { normalizeGrade, normalizePrompt } from './public/js/prompts.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -105,7 +106,11 @@ app.get('/api/auth/me', requireAuth, (req, res) => res.json({ user: publicUser(r
 // ---------------------------------------------------------------------------
 app.get('/api/config', (_req, res) => res.json({ ai: aiInfo, storage: store.kind }));
 
-app.post('/api/generate', generateLimit, async (req, res) => {
+// Server-side AI only runs when ANTHROPIC_API_KEY is set (or MOCK_AI=on); otherwise the browser does it.
+const serverAi = (_req, res, next) => (aiInfo.mode === 'browser'
+  ? res.status(409).json({ error: 'This server runs the AI in your browser. Refresh the page.' }) : next());
+
+app.post('/api/generate', serverAi, generateLimit, async (req, res) => {
   const { sectionId, courseId, unitId, variantId, source } = req.body;
   const topic = String(req.body.topic || '').trim().slice(0, 200);
   const invalid = validateSelection(req.body);
@@ -120,7 +125,7 @@ app.post('/api/generate', generateLimit, async (req, res) => {
   }
 });
 
-app.post('/api/grade', gradeLimit, async (req, res) => {
+app.post('/api/grade', serverAi, gradeLimit, async (req, res) => {
   const { sectionId, courseId, unitId, variantId, prompt, mode } = req.body;
   const response = String(req.body.response || '');
   const invalid = validateSelection(req.body);
@@ -186,6 +191,37 @@ app.delete('/api/attempts/:id', requireAuth, async (req, res) => {
   await store.deleteAttempt(req.user.id, req.params.id);
   res.json({ ok: true });
 });
+// Save an attempt that was graded in the browser (Puter.js mode)
+const saveLimit = limiter(120, 'saving attempts');
+app.post('/api/attempts', requireAuth, saveLimit, async (req, res) => {
+  const { sectionId, courseId, unitId, variantId } = req.body;
+  const invalid = validateSelection(req.body);
+  if (invalid) return res.status(400).json({ error: invalid });
+  const response = String(req.body.response || '');
+  if (response.length > 40000) return res.status(400).json({ error: 'Response is too long.' });
+  let grade, prompt;
+  try {
+    const spec0 = resolveSpec(sectionId, courseId, variantId);
+    prompt = normalizePrompt(req.body.prompt, spec0.points);
+    grade = normalizeGrade(req.body.grade);
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
+  }
+  const spec = resolveSpec(sectionId, courseId, variantId);
+  const attempt = await store.addAttempt(req.user.id, {
+    id: crypto.randomUUID(),
+    sectionId, courseId, unitId: unitId || 'any', variantId: variantId || null,
+    mode: req.body.mode === 'guided' ? 'guided' : 'normal',
+    topic: String(req.body.topic || '').slice(0, 200),
+    timed: req.body.timed !== false,
+    timeUsedSec: Math.max(0, Math.round(Number(req.body.timeUsedSec) || 0)),
+    timeLimitSec: spec.minutes * 60,
+    prompt, response, grade,
+    createdAt: new Date().toISOString(),
+  });
+  res.json({ attempt });
+});
+
 // Move guest attempts (kept in the browser) into the account
 app.post('/api/attempts/import', requireAuth, async (req, res) => {
   const list = Array.isArray(req.body.attempts) ? req.body.attempts.slice(0, 200) : [];
@@ -209,5 +245,5 @@ app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
 app.listen(PORT, () => {
   console.log(`AP FRQ Studio running on http://localhost:${PORT}`);
-  console.log(`AI: ${aiInfo.mock ? 'DEMO MODE (no ANTHROPIC_API_KEY)' : aiInfo.model} · storage: ${store.kind}`);
+  console.log(`AI: ${aiInfo.mode === 'server' ? `server (${aiInfo.model})` : aiInfo.mode === 'mock' ? 'demo/mock' : 'in-browser via Puter.js (no API key needed)'} · storage: ${store.kind}`);
 });

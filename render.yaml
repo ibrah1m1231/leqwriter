@@ -10,8 +10,6 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: ANTHROPIC_API_KEY
-        sync: false            # Render asks you for this value when you create the Blueprint
       - key: JWT_SECRET
         generateValue: true
       - key: DATABASE_URL
