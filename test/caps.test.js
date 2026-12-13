@@ -215,3 +215,24 @@ test('cap messages: clear, say when it comes back, and never claim a grading was
   for (const m of [d, w, season]) assert.match(m, /didn't use up a grading/);
   assert.match(limitMessage('weekly_cap', {}), /within 7 days/, 'still sensible without a time');
 });
+
+test('public copy matches the caps: headline 10/day + 40/week, 250 only in Terms/FAQ, nothing contradicts', async () => {
+  const get = async (p) => (await s.req('GET', p)).text;
+  const landing = await get('/');
+  const terms = await get('/terms');
+  assert.ok(landing.includes('Up to 10 gradings a day, 40 a week'), 'pricing headline');
+  assert.ok(landing.includes('up to 10 gradings a day, 40 in any 7 days, and 250 for the whole season'), 'FAQ');
+  assert.ok(terms.includes('id="fair-use"'));
+  assert.ok(terms.includes('up to 10 gradings per day (the day resets at midnight US Eastern time), 40 gradings in any rolling 7-day period, and 250 gradings in total per Pass'));
+  assert.ok(terms.includes('count toward the 250-grading total'));
+  const pricingCard = landing.slice(landing.indexOf('s-plan-hot'), landing.indexOf('id="faq"'));
+  assert.ok(!pricingCard.includes('250'), 'the season cap is not headlined on the pricing card');
+  const pages = ['/', '/terms', '/refund', '/privacy', '/ap-leq-grader', '/guides/ap-dbq-practice', '/guides/ap-leq-practice', '/guides/ap-saq-practice'];
+  for (const p of pages) {
+    const html = await get(p);
+    assert.ok(!/\{\{[A-Z_]+\}\}/.test(html), `${p}: no unfilled placeholders`);
+    for (const stale of [/gradings\s*(<b>)?\s*every day/i, /cap of \d+ gradings (a|per) day/i, /gradings\/day/i]) assert.ok(!stale.test(html), `${p}: stale daily-only wording ${stale}`);
+  }
+  const refund = await get('/refund');
+  assert.ok(refund.includes('14 days') && refund.includes('10 or fewer'), 'refund policy unchanged');
+});

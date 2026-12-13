@@ -6,7 +6,7 @@ Not affiliated with or endorsed by College Board. Scores are estimates.
 - **20 question types across 18 AP courses:** LEQ, DBQ, SAQ (History), AAQ and EBQ (Psych), the Gov FRQs, HuG and Econ FRQs, Lang and Lit essays, and Science, Math/Stats and CSA FRQs.
 - **Guided mode** (structure template, hints, rubric beside the editor) or **normal mode** (just the prompt and the clock), with real exam timing.
 - **Streaming grading:** score, criterion-by-criterion breakdown, annotations on the original, a word-level diff against an upgraded version, and the upgraded essay.
-- **Plans:** 3 free gradings per account, then the one-time **Exam Season Pass** ($24.99, through May 31, 2027, 10 gradings/day fair use). Everything is enforced on the server.
+- **Plans:** 3 free gradings per account, then the one-time **Exam Season Pass** ($24.99, through May 31, 2027, fair use: 10 gradings a day, 40 per rolling 7 days, 250 per season). Everything is enforced on the server.
 - **Private admin dashboard** at `/admin`: users, per-user activity, revenue, funnel, API cost and margin, and an audit log.
 
 ## Run locally
@@ -84,7 +84,7 @@ Polar is the merchant of record, so it handles card data, sales tax and VAT. Thi
 server.js                 Starts the app: DB → migration → Express
 server/app.js             Routes: auth, me/usage, generate, grade (NDJSON stream), history, checkout, webhooks
 server/config.js          All env-driven settings and limits
-server/usage.js           Plan + usage logic (free total, daily cap, bonus credits, reservations, referrals)
+server/usage.js           Plan + usage logic (free total, day/week/season caps, bonus credits, reservations, referrals)
 server/billing.js         Applies purchase/refund events idempotently; manual grant/revoke
 server/payments/          Provider facade + Polar adapter
 server/admin.js           /api/admin/* (admin-only, audited)

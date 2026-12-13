@@ -62,8 +62,11 @@ test('decision 3, refunds: 14 days and 10 gradings, the same everywhere, through
   assert.match(terms, /After 14 days, or after more than 10 gradings, there are no refunds except where required by law/);
   const landing = text(await page('/'));
   assert.match(landing, rule, 'landing pricing/FAQ');
-  // Nothing anywhere promises a different window.
-  for (const t of [refund, terms, landing]) assert.ok(!/\b7 days\b|\b30-day refund|money-back/i.test(t));
+  // Nothing anywhere promises a different refund window. ("7 days" alone is fine: the weekly fair-use limit is
+  // a rolling 7 days. It's only wrong next to a refund.)
+  const otherWindow = /refund[^.]{0,80}\b(7|30) days\b|\b(7|30) days\b[^.]{0,80}refund|\b(7|30)-day refund|money-back/i;
+  for (const t of [refund, terms, landing]) assert.ok(!otherWindow.test(t));
+  assert.ok(otherWindow.test('Full refund within 7 days of purchase.'), 'the guard still catches a wrong window');
   // The app's paywall and account copy read the same numbers from /api/config.
   const cfg = await s.req('GET', '/api/config');
   assert.equal(cfg.json.plans.refundDays, 14);

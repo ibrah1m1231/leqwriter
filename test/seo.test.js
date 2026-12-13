@@ -72,7 +72,7 @@ test('guides: titles and descriptions as drafted, practice-estimate and not-affi
     assert.match(t, /not an official AP score/, `${g.slug}: practice-estimate note`);
     assert.match(t, /isn’t affiliated with College Board/, `${g.slug}: not-affiliated note in the body`);
     assert.ok(t.includes(`${config.freeGradings} free gradings`), `${g.slug}: free gradings`);
-    assert.ok(t.includes(`up to ${config.passDailyCap} gradings a day through ${expires}`), `${g.slug}: cap and season end`);
+    assert.ok(t.includes(`up to ${config.passDailyCap} gradings a day and ${config.passWeeklyCap} a week through ${expires}`), `${g.slug}: cap and season end`);
     assert.ok(t.includes('For ages 13+; if you’re under 18, a parent or guardian must make or approve the purchase.'), `${g.slug}: age rule`);
     assert.ok(r.text.includes(`href="/${g.grader}"`), `${g.slug}: links to its grader`);
     for (const o of GUIDES.filter((x) => x !== g)) assert.ok(r.text.includes(`href="/guides/${o.slug}"`), `${g.slug}: links to ${o.slug}`);

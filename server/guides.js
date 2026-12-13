@@ -12,6 +12,7 @@ export function facts() {
     price: `$${(config.passPriceCents / 100).toFixed(2)}`,
     pass: config.passName,
     cap: config.passDailyCap,
+    weekCap: config.passWeeklyCap,
     expires: config.passExpiresAt.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/Los_Angeles' }),
     refundDays: config.refundDays,
     refundMax: config.refundMaxGradings,
@@ -27,7 +28,7 @@ function tryIt({ grader, abbr, what }) {
 
 export function pricingNote() {
   const f = facts();
-  return `<p>Want more than ${f.free} gradings? The <a href="/#pricing">${f.pass}</a> is ${f.price} once, not a subscription, with up to ${f.cap} gradings a day through ${f.expires}. Full refund within ${f.refundDays} days if you’ve used ${f.refundMax} or fewer gradings (<a href="/refund">refund policy</a>). For ages 13+; if you’re under 18, a parent or guardian must make or approve the purchase.</p>`;
+  return `<p>Want more than ${f.free} gradings? The <a href="/#pricing">${f.pass}</a> is ${f.price} once, not a subscription, with up to ${f.cap} gradings a day and ${f.weekCap} a week through ${f.expires}. Full refund within ${f.refundDays} days if you’ve used ${f.refundMax} or fewer gradings (<a href="/refund">refund policy</a>). For ages 13+; if you’re under 18, a parent or guardian must make or approve the purchase.</p>`;
 }
 
 export const GUIDES = [

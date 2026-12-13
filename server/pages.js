@@ -130,7 +130,7 @@ export function mountPages(app, { db, root, jwtSecret }) {
     title: 'FRQ Studio — AI grading for AP FRQs, DBQs, LEQs & SAQs',
     description: 'Write an AP free-response answer and see exactly which rubric points you earned and which you lost, with line-by-line feedback and an upgraded version. 3 free gradings.',
     canonicalPath: '/',
-    body: read('landing.html').replaceAll('{{FREE}}', String(config.freeGradings)).replaceAll('{{CAP}}', String(config.passDailyCap))
+    body: read('landing.html').replaceAll('{{FREE}}', String(config.freeGradings)).replaceAll('{{CAP}}', String(config.passDailyCap)).replaceAll('{{WEEK_CAP}}', String(config.passWeeklyCap)).replaceAll('{{SEASON_CAP}}', String(config.passSeasonCap))
       .replaceAll('{{PRICE}}', (config.passPriceCents / 100).toFixed(2)).replaceAll('{{PASS}}', esc(config.passName))
       .replaceAll('{{BONUS}}', String(config.referralBonus))
       .replaceAll('{{REFUND_DAYS}}', String(config.refundDays)).replaceAll('{{REFUND_MAX}}', String(config.refundMaxGradings))
@@ -174,7 +174,7 @@ export function mountPages(app, { db, root, jwtSecret }) {
     const render = () => layout({
       title, description, canonicalPath: `/${slug}`,
       body: `<article class="s-section s-narrow s-legal">${read(`${slug}.html`)
-        .replaceAll('{{FREE}}', String(config.freeGradings)).replaceAll('{{CAP}}', String(config.passDailyCap))
+        .replaceAll('{{FREE}}', String(config.freeGradings)).replaceAll('{{CAP}}', String(config.passDailyCap)).replaceAll('{{WEEK_CAP}}', String(config.passWeeklyCap)).replaceAll('{{SEASON_CAP}}', String(config.passSeasonCap))
         .replaceAll('{{PRICE}}', (config.passPriceCents / 100).toFixed(2)).replaceAll('{{PASS}}', esc(config.passName))
         .replaceAll('{{SUPPORT_LINK}}', supportLink)
         .replaceAll('{{REFUND_DAYS}}', String(config.refundDays)).replaceAll('{{REFUND_MAX}}', String(config.refundMaxGradings))
