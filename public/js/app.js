@@ -3,15 +3,15 @@ import {
   $, $$, esc, fmtTime, timeAgo, wordCount, storage, toast, scoreColor, ring,
   renderDiff, renderAnnotated, confetti, countUp,
 } from './util.js';
-import * as browserAI from './ai-browser.js';
 
 // =========================================================================
 // State
 // =========================================================================
-const KEYS = { auth: 'frq.auth', session: 'frq.session', guest: 'frq.guestAttempts', prefs: 'frq.prefs', welcomed: 'frq.welcomed' };
+const KEYS = { auth: 'frq.auth', session: 'frq.session', guest: 'frq.guestAttempts', prefs: 'frq.prefs', welcomed: 'frq.welcomed', ref: 'frq.ref', utm: 'frq.utm' };
 const state = {
   auth: storage.get(KEYS.auth),
   config: null,
+  me: null, // { usage, referral, payments, billing } from /api/me — display only; the server enforces every limit
   session: storage.get(KEYS.session),
   cache: new Map(),
   homeCat: 'all',
@@ -20,7 +20,8 @@ let cleanups = [];
 const onLeave = (fn) => cleanups.push(fn);
 const hueOf = (section) => CATEGORIES.find((c) => c.id === section.category)?.hue ?? 265;
 const saveSession = () => (state.session ? storage.set(KEYS.session, state.session) : storage.del(KEYS.session));
-const aiMode = () => state.config?.ai?.mode || 'browser';
+const aiMode = () => state.config?.ai?.mode || 'server';
+const reduceMotionQ = matchMedia('(prefers-reduced-motion: reduce)');
 
 // =========================================================================
 // API
@@ -32,7 +33,7 @@ async function api(path, { method = 'GET', body, raw = false } = {}) {
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && state.auth && path !== '/api/auth/login') { logout(true); }
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, code: data.code, usage: data.usage });
   return data;
 }
 
@@ -45,69 +46,116 @@ function route() {
   cleanups.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
   cleanups = [];
   closeModal();
-  const hash = location.hash.replace(/^#/, '') || '/';
+  const [hash, query = ''] = (location.hash.replace(/^#/, '') || '/').split('?');
   const parts = hash.split('/').filter(Boolean);
+  const params = new URLSearchParams(query);
   $$('.nav-links a').forEach((a) => a.classList.toggle('active',
     (a.dataset.nav === 'history' && parts[0] === 'history') || (a.dataset.nav === 'home' && parts[0] !== 'history')));
 
-  view.classList.remove('enter');
-  void view.offsetWidth;
-  view.classList.add('enter');
   window.scrollTo({ top: 0, behavior: 'instant' });
 
-  if (!parts.length) return viewHome();
-  if (parts[0] === 'practice' && parts[1]) return viewSetup(parts[1]);
-  if (parts[0] === 'write') return viewWrite();
-  if (parts[0] === 'result' && parts[1]) return viewResult(parts[1]);
-  if (parts[0] === 'history') return viewHistory();
-  location.hash = '#/';
+  if (!parts.length) viewHome();
+  else if (parts[0] === 'practice' && parts[1]) viewSetup(parts[1]);
+  else if (parts[0] === 'write') viewWrite();
+  else if (parts[0] === 'result' && parts[1]) viewResult(parts[1]);
+  else if (parts[0] === 'history') viewHistory();
+  else if (parts[0] === 'account') viewAccount(params);
+  else { location.hash = '#/'; return; }
+  enterAnim(view);
+}
+
+// Route entrance: a short opacity/transform fade on the first few blocks via the Web Animations API.
+// (Replaces a class toggle that forced a synchronous reflow of the old page on every navigation.)
+function enterAnim(root) {
+  if (reduceMotionQ.matches) return;
+  [...root.children].slice(0, 4).forEach((el, i) => el.animate(
+    [{ opacity: 0, transform: 'translate3d(0, 10px, 0)' }, { opacity: 1, transform: 'none' }],
+    { duration: 240, delay: i * 40, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' },
+  ));
 }
 window.addEventListener('hashchange', route);
 
 // =========================================================================
 // Nav / auth
 // =========================================================================
+function usagePill() {
+  const u = state.me?.usage;
+  if (!u) return '';
+  // The words in .pill-long are hidden on small phones, leaving e.g. "3 left".
+  const label = u.plan === 'pass'
+    ? `${u.leftToday}${u.bonusCredits ? ` + ${u.bonusCredits}` : ''} left<span class="pill-long"> today</span>`
+    : `${u.gradingsLeft}<span class="pill-long"> free grading${u.gradingsLeft === 1 ? '' : 's'}</span> left`;
+  const cls = u.plan === 'pass' ? 'pass' : u.gradingsLeft ? '' : 'empty';
+  return `<a class="usage-pill ${cls}" href="#/account" title="Your plan and usage">${u.plan === 'pass' ? '<b>PASS</b>' : ''}${label}</a>`;
+}
+
 function renderNav() {
   const el = $('#navUser');
   if (state.auth?.user) {
     const u = state.auth.user;
+    const showUpgrade = state.me && state.me.usage.plan !== 'pass' && state.me.billing?.available;
     el.innerHTML = `
+      ${usagePill()}
+      ${showUpgrade ? '<button class="btn btn-primary btn-sm upgrade-btn" id="navUpgrade">Get Pass</button>' : ''}
       <div class="user-chip">
-        <button class="avatar" id="userBtn" aria-label="Account menu">${esc(u.name.trim()[0]?.toUpperCase() || '?')}</button>
+        <button class="avatar" id="userBtn" aria-label="Account menu" aria-haspopup="true">${esc(u.name.trim()[0]?.toUpperCase() || '?')}</button>
         <span class="uname">${esc(u.name)}</span>
         <div class="menu" id="userMenu">
           <div class="menu-email">${esc(u.email)}</div>
+          <a href="#/account">Account & plan</a>
+          <a href="#/account">Invite friends (+${state.config?.plans?.referralBonus ?? 3} gradings)</a>
           <a href="#/history">My history</a>
+          ${u.isAdmin ? '<a href="/admin">Admin dashboard</a>' : ''}
           <button id="logoutBtn">Log out</button>
         </div>
       </div>`;
     $('#userBtn').onclick = (e) => { e.stopPropagation(); $('#userMenu').classList.toggle('open'); };
     $('#logoutBtn').onclick = () => logout();
+    $('#navUpgrade')?.addEventListener('click', () => openPaywall({ reason: 'nav' }));
   } else {
-    el.innerHTML = `<span class="muted guest-label" style="font-size:13px">Guest</span>
-      <button class="btn btn-ghost btn-sm" id="loginBtn">Log in</button>
-      <button class="btn btn-primary btn-sm" id="signupBtn">Sign up</button>`;
+    el.innerHTML = `<button class="btn btn-ghost btn-sm" id="loginBtn">Log in</button>
+      <button class="btn btn-primary btn-sm" id="signupBtn">Sign up free</button>`;
     $('#loginBtn').onclick = () => openAuth('login');
     $('#signupBtn').onclick = () => openAuth('register');
   }
 }
 document.addEventListener('click', () => $('#userMenu')?.classList.remove('open'));
 
+async function refreshMe() {
+  if (!state.auth) { state.me = null; return null; }
+  try {
+    state.me = await api('/api/me');
+    state.auth.user = state.me.user;
+    storage.set(KEYS.auth, state.auth);
+  } catch { /* offline or logged out */ }
+  renderNav();
+  return state.me;
+}
+// Usage can change in another tab or device (or after paying in Polar's tab): refresh when the user comes back.
+let lastMeRefresh = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !state.auth || Date.now() - lastMeRefresh < 15000) return;
+  lastMeRefresh = Date.now();
+  refreshMe();
+});
+
 function logout(expired = false) {
   state.auth = null;
+  state.me = null;
   storage.del(KEYS.auth);
   state.cache.clear();
   renderNav();
-  toast(expired ? 'Your session expired — please log in again.' : 'Logged out. You\'re now in guest mode.');
+  toast(expired ? 'Your session expired — please log in again.' : 'Logged out.');
   if (!expired) route();
 }
 
-async function afterLogin(data) {
+async function afterLogin(data, { isNew = false } = {}) {
   state.auth = { token: data.token, user: data.user };
   storage.set(KEYS.auth, state.auth);
   storage.set(KEYS.welcomed, true);
-  renderNav();
+  if (isNew) storage.del(KEYS.ref);
   closeModal();
+  await refreshMe();
   const guest = storage.get(KEYS.guest, []);
   if (guest.length) {
     try {
@@ -116,8 +164,11 @@ async function afterLogin(data) {
       if (imported) toast(`Moved ${imported} guest attempt${imported > 1 ? 's' : ''} into your account.`);
     } catch (e) { toast(`Couldn't sync guest history: ${e.message}`, 'error'); }
   }
-  toast(`Welcome, ${data.user.name.split(' ')[0]}! Your work will be saved.`);
-  route();
+  const left = state.me?.usage?.gradingsLeft;
+  toast(isNew ? `Welcome, ${data.user.name.split(' ')[0]}! You have ${left ?? 3} free gradings.` : `Welcome back, ${data.user.name.split(' ')[0]}!`);
+  const after = state.afterAuth;
+  state.afterAuth = null;
+  if (after) after(); else route();
 }
 
 // =========================================================================
@@ -147,14 +198,15 @@ function confirmModal({ title, body, ok = 'Continue', cancel = 'Cancel', danger 
   });
 }
 
-function openAuth(mode = 'login', { welcome = false } = {}) {
+function openAuth(mode = 'login', { welcome = false, reason = '', then = null } = {}) {
+  if (then) state.afterAuth = then;
   const render = (m) => {
     const isReg = m === 'register';
     return `
       <button class="icon-btn close" data-close aria-label="Close">✕</button>
-      <div class="eyebrow">${welcome ? 'Welcome to FRQ Studio' : isReg ? 'Create account' : 'Welcome back'}</div>
-      <h2 style="margin-top:8px">${isReg ? 'Save every essay & score' : 'Log in to your account'}</h2>
-      <p class="sub">${isReg ? 'Your attempts, feedback and upgrades sync to your account.' : 'Pick up where you left off.'}</p>
+      <div class="eyebrow">${welcome ? 'Welcome to FRQ Studio' : isReg ? 'Create a free account' : 'Welcome back'}</div>
+      <h2 style="margin-top:8px">${isReg ? `Get ${state.config?.plans?.freeGradings ?? 3} free gradings` : 'Log in to your account'}</h2>
+      <p class="sub">${esc(reason) || (isReg ? 'No card needed. Your essays, scores and feedback are saved to your account.' : 'Pick up where you left off.')}</p>
       <div class="seg auth-tabs" id="authSeg"><span class="seg-ink"></span>
         <button type="button" data-m="login" class="${!isReg ? 'active' : ''}">Log in</button>
         <button type="button" data-m="register" class="${isReg ? 'active' : ''}">Sign up</button>
@@ -166,11 +218,11 @@ function openAuth(mode = 'login', { welcome = false } = {}) {
         <div class="form-err" id="authErr"></div>
         <button class="btn btn-primary btn-lg" type="submit">${isReg ? 'Create account' : 'Log in'}</button>
       </form>
+      ${isReg ? '<p class="alt" style="font-size:12px">By signing up you agree to the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</p>' : ''}
       <div class="divider">or</div>
-      <button class="btn btn-ghost" data-close>Continue as guest</button>
-      <p class="alt" style="font-size:12px">Guest work is saved in this browser only.</p>`;
+      <button class="btn btn-ghost" data-close>Just browse for now</button>`;
   };
-  const m = openModal(render(mode), { onClose: () => storage.set(KEYS.welcomed, true) });
+  const m = openModal(render(mode), { onClose: () => { storage.set(KEYS.welcomed, true); state.afterAuth = null; } });
   const wire = (cur) => {
     const seg = $('#authSeg', m.el);
     placeInk(seg);
@@ -183,9 +235,9 @@ function openAuth(mode = 'login', { welcome = false } = {}) {
       btn.disabled = true; btn.textContent = 'One sec…';
       try {
         const body = { email: $('#aEmail', m.el).value, password: $('#aPass', m.el).value };
-        if (cur === 'register') body.name = $('#aName', m.el).value;
+        if (cur === 'register') Object.assign(body, { name: $('#aName', m.el).value, ref: storage.get(KEYS.ref) || undefined, utm: storage.get(KEYS.utm) || undefined });
         const data = await api(cur === 'register' ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body });
-        await afterLogin(data);
+        await afterLogin(data, { isNew: cur === 'register' });
       } catch (ex) {
         err.textContent = ex.message;
         btn.disabled = false; btn.textContent = cur === 'register' ? 'Create account' : 'Log in';
@@ -201,16 +253,17 @@ function placeInk(container) {
   const ink = $('.seg-ink, .tab-ink', container);
   const active = $('button.active', container);
   if (!ink || !active) return;
-  ink.style.left = `${active.offsetLeft}px`;
-  ink.style.width = `${active.offsetWidth}px`;
-  ink.style.top = `${active.offsetTop}px`;
-  ink.style.height = `${active.offsetHeight}px`;
+  // Position with transform (composited); only the size is set directly.
+  const x = active.offsetLeft, y = active.offsetTop, w = active.offsetWidth, h = active.offsetHeight;
+  ink.style.width = `${w}px`;
+  ink.style.height = `${h}px`;
+  ink.style.transform = `translate3d(${x}px, ${y}px, 0)`;
 }
 
 // 3D tilt + spotlight (one style write per frame, rect cached on enter)
 const canHover = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-function tilt(el, max = 6) {
+function tilt(el, max = 4) {
   if (!canHover || reduceMotion) return;
   let rect = null, raf = 0, x = 0.5, y = 0.5;
   const paint = () => {
@@ -219,13 +272,14 @@ function tilt(el, max = 6) {
     el.style.setProperty('--my', `${y * 100}%`);
     el.style.transform = `perspective(1000px) rotateX(${(0.5 - y) * max}deg) rotateY(${(x - 0.5) * max}deg) translate3d(0, -4px, 0)`;
   };
-  el.addEventListener('mouseenter', () => { rect = el.getBoundingClientRect(); });
+  // will-change only while hovered, so 20+ cards don't each hold a GPU layer all the time
+  el.addEventListener('mouseenter', () => { rect = el.getBoundingClientRect(); el.style.willChange = 'transform'; });
   el.addEventListener('mousemove', (e) => {
     if (!rect) rect = el.getBoundingClientRect();
     x = (e.clientX - rect.left) / rect.width; y = (e.clientY - rect.top) / rect.height;
     if (!raf) raf = requestAnimationFrame(paint);
   }, { passive: true });
-  el.addEventListener('mouseleave', () => { if (raf) cancelAnimationFrame(raf); raf = 0; rect = null; el.style.transform = ''; });
+  el.addEventListener('mouseleave', () => { if (raf) cancelAnimationFrame(raf); raf = 0; rect = null; el.style.transform = ''; el.style.willChange = ''; });
 }
 
 // Cursor glow (transform only, at most once per frame)
@@ -238,7 +292,7 @@ if (canHover && !reduceMotion) {
   }, { passive: true });
 } else glow.style.display = 'none';
 
-// Pause the animated backdrop under full-screen overlays/modals and in hidden tabs
+// Hide the cursor glow under full-screen overlays/modals and in hidden tabs
 const syncBg = () => document.body.classList.toggle('bg-paused', document.hidden || Boolean(document.querySelector('.overlay, .modal-back')));
 new MutationObserver(syncBg).observe(document.body, { childList: true });
 new MutationObserver(syncBg).observe($('#modalRoot'), { childList: true });
@@ -261,7 +315,7 @@ function viewHome() {
 
   view.innerHTML = `
     <section class="hero">
-      <div class="pill"><b>NEW</b> Graded on the official College Board rubrics</div>
+      <div class="pill"><b>AP</b> Graded on College Board-style rubrics</div>
       <h1>Write the <span class="serif word-rotator" id="rot"><span>LEQ</span></span>.<br><span class="grad-text">Get graded in seconds.</span></h1>
       <p class="lead">Timed AP free-response practice for every course. Pick a question type, get a real past-exam or fresh AI prompt, write it — then see your score, rubric breakdown, and an upgraded version of <em>your</em> essay.</p>
       <div style="display:flex;gap:10px;justify-content:center;margin-top:30px;flex-wrap:wrap">
@@ -276,6 +330,8 @@ function viewHome() {
       </div>
     </section>
     ${aiMode() === 'mock' ? '<div class="demo-banner">Demo mode (MOCK_AI=on): prompts and grades are placeholders.</div>' : ''}
+    ${aiMode() === 'off' ? '<div class="demo-banner">AI grading isn\'t configured on this server yet (set ANTHROPIC_API_KEY).</div>' : ''}
+    ${!state.auth ? `<div class="guest-note glass" style="max-width:900px;margin:0 auto 22px"><span style="font-size:22px">✦</span><div class="grow">Create a free account to generate prompts and get <b>${state.config?.plans?.freeGradings ?? 3} free AI gradings</b>. No card needed.</div><button class="btn btn-primary btn-sm" id="homeSignup">Sign up free</button></div>` : ''}
     ${resume}
     <section id="types">
       <div class="section-head">
@@ -295,7 +351,8 @@ function viewHome() {
   const iv = setInterval(() => { wi = (wi + 1) % words.length; rot.innerHTML = `<span>${words[wi]}</span>`; }, 2200);
   onLeave(() => clearInterval(iv));
 
-  $('#startBtn').onclick = () => $('#types').scrollIntoView({ behavior: 'smooth' });
+  $('#startBtn').onclick = () => $('#types').scrollIntoView({ behavior: reduceMotionQ.matches ? 'auto' : 'smooth' });
+  $('#homeSignup')?.addEventListener('click', () => openAuth('register'));
   $('#discardDraft')?.addEventListener('click', async () => {
     if (await confirmModal({ title: 'Discard draft?', body: 'Your unfinished response will be deleted.', ok: 'Discard', danger: true })) {
       state.session = null; saveSession(); viewHome();
@@ -311,7 +368,7 @@ function viewHome() {
       const secs = SECTIONS.filter((s) => s.category === cat.id);
       return `${state.homeCat === 'all' ? `<div class="cat-label">${esc(cat.name)}</div>` : ''}
       ${secs.map((s) => `
-        <a class="tcard" href="#/practice/${s.id}" style="--hue:${cat.hue};--i:${i++}">
+        <a class="tcard" href="#/practice/${s.id}" style="--hue:${cat.hue};--i:${Math.min(i++, 8)}">
           <div class="tcard-top"><div class="tcard-icon">${s.icon}</div><span class="badge hue">${esc(s.abbr)}</span></div>
           <h3>${esc(s.name)}</h3>
           <p>${esc(s.desc)}</p>
@@ -465,8 +522,9 @@ function viewSetup(sectionId) {
       <div class="summary-row"><span>Time</span><span>${setup.timed ? `${spec.minutes}:00` : 'Untimed'}</span></div>
       <div class="summary-row"><span>Points</span><span>${spec.points}</span></div>
       <div class="summary-row"><span>Mode</span><span>${setup.mode === 'guided' ? 'Guided 🧭' : 'Normal 🎯'}</span></div>
-      <button class="btn btn-primary btn-lg" id="genBtn">Generate my prompt ✦</button>
-      <div class="note">${state.auth ? 'Your attempt will be saved to your account.' : 'Guest mode — saved in this browser.'}</div>`;
+      <button class="btn btn-primary btn-lg" id="genBtn">${state.auth ? 'Generate my prompt ✦' : 'Sign up free to start ✦'}</button>
+      <div class="note">${!state.auth ? `${state.config?.plans?.freeGradings ?? 3} free gradings · no card needed`
+        : state.me ? (state.me.usage.plan === 'pass' ? `Season Pass · ${state.me.usage.leftToday} gradings left today` : `${state.me.usage.gradingsLeft} free grading${state.me.usage.gradingsLeft === 1 ? '' : 's'} left`) : 'Your attempt will be saved to your account.'}</div>`;
 
     // wire
     $$('[data-course]', steps).forEach((b) => (b.onclick = () => { setup.courseId = b.dataset.course; render(); }));
@@ -483,7 +541,10 @@ function viewSetup(sectionId) {
       placeInk(seg);
     }));
     requestAnimationFrame(() => placeInk(seg));
-    $('#genBtn').onclick = () => generate(section, setup);
+    $('#genBtn').onclick = () => {
+      if (!state.auth) return openAuth('register', { reason: 'Create a free account to generate prompts. You also get free AI gradings.', then: () => generate(section, setup) });
+      generate(section, setup);
+    };
   };
   render();
   const onResize = () => { const seg = $('#srcSeg'); if (seg) placeInk(seg); };
@@ -510,17 +571,10 @@ async function generate(section, setup) {
     <div class="loader-sub">${esc(COURSES[setup.courseId].short)} · ${esc(section.name)}${setup.topic ? ` · “${esc(setup.topic)}”` : ''}</div></div>`;
   document.body.appendChild(overlay);
   let mi = 0;
-  let waiting = false;
-  const iv = setInterval(() => { if (waiting) return; mi = Math.min(mi + 1, GEN_MSGS.length - 1); $('#lmsg', overlay).innerHTML = `<span>${GEN_MSGS[mi]}</span>`; }, 2600);
-  const onWait = (sec) => {
-    waiting = sec > 0;
-    $('#lmsg', overlay).textContent = sec > 0 ? `Free AI is cooling down… starting in ${sec}s` : GEN_MSGS[mi];
-  };
+  const iv = setInterval(() => { mi = Math.min(mi + 1, GEN_MSGS.length - 1); $('#lmsg', overlay).innerHTML = `<span>${GEN_MSGS[mi]}</span>`; }, 2600);
   try {
     const genBody = { sectionId: section.id, courseId: setup.courseId, unitId: setup.unitId, variantId: setup.variantId, topic: setup.topic.trim().slice(0, 200), source: setup.source };
-    const prompt = aiMode() === 'browser'
-      ? await browserAI.generatePrompt(genBody, { onWait })
-      : (await api('/api/generate', { method: 'POST', body: genBody })).prompt;
+    const { prompt } = await api('/api/generate', { method: 'POST', body: genBody });
     const spec = resolveSpec(section.id, setup.courseId, setup.variantId);
     state.session = {
       sectionId: section.id, courseId: setup.courseId, unitId: setup.unitId, variantId: setup.variantId,
@@ -530,7 +584,8 @@ async function generate(section, setup) {
     saveSession();
     location.hash = '#/write';
   } catch (e) {
-    toast(e.message, 'error', 6000);
+    if (e.code === 'free_limit') { overlay.remove(); openPaywall({ reason: 'free_limit', usage: e.usage }); }
+    else toast(e.message, 'error', 6000);
   } finally {
     clearInterval(iv);
     overlay.remove();
@@ -599,6 +654,7 @@ function viewWrite() {
       <span class="wc"><b id="wc">0</b> words</span>
       <button class="btn btn-ghost btn-sm" id="modeBtn" title="Toggle guided mode">${s.mode === 'guided' ? '🧭 Guided' : '🎯 Normal'}</button>
       <button class="btn btn-primary" id="submitBtn">Submit for grading ✦</button>
+      ${state.me ? `<span class="wc left-note">${state.me.usage.plan === 'pass' ? `${state.me.usage.leftToday} left today` : `${state.me.usage.gradingsLeft} free left`}</span>` : ''}
     </div>
     <div class="write-grid ${s.mode === 'guided' ? 'guided' : ''}" id="wgrid">
       <aside class="panel glass">${promptPanelHtml(s.prompt, s.sectionId)}</aside>
@@ -751,7 +807,8 @@ async function gradeSession(s) {
   const expected = (s.response || '').length * 1.2 + 3500;
   let buf = '', stage = 0, scoreShown = false, fakeP = 0;
   const pbar = $('#pbar', overlay);
-  const creep = setInterval(() => { if (!buf) { fakeP = Math.min(fakeP + 0.6, 12); pbar.style.width = `${fakeP}%`; } }, 400);
+  const setP = (pct) => { pbar.style.transform = `scaleX(${pct / 100})`; }; // transform, not width: no layout per update
+  const creep = setInterval(() => { if (!buf) { fakeP = Math.min(fakeP + 0.6, 12); setP(fakeP); } }, 400);
 
   const body = {
     sectionId: s.sectionId, courseId: s.courseId, unitId: s.unitId, variantId: s.variantId,
@@ -760,7 +817,7 @@ async function gradeSession(s) {
   const onDelta = (d) => {
     if (d === '\u0000reset') { buf = ''; return; }
     buf += d;
-    pbar.style.width = `${Math.max(fakeP, Math.min(97, 12 + (buf.length / expected) * 85))}%`;
+    setP(Math.max(fakeP, Math.min(97, 12 + (buf.length / expected) * 85)));
     const k = buf.includes('"revisionNotes"') ? 4 : buf.includes('"revisedResponse"') ? 3 : buf.includes('"annotations"') ? 2 : 1;
     if (k !== stage) { stage = k; setStage(k); }
     if (!scoreShown) {
@@ -776,33 +833,23 @@ async function gradeSession(s) {
     if (sm) { try { $('#eSum', overlay).textContent = JSON.parse(`"${sm[1].replace(/\\$/, '')}"`); } catch { /* partial escape */ } }
   };
   try {
-    let result;
-    if (aiMode() === 'browser') {
-      const onWait = (sec) => { $('#eSum', overlay).textContent = sec > 0 ? `Free AI is cooling down — grading starts in ${sec}s…` : 'Reading every sentence against the official rubric…'; };
-      const grade = await browserAI.gradeScore(body, { onDelta, onWait });
-      result = await saveBrowserAttempt(body, grade);
-    } else {
-      result = await streamServerGrade(body, onDelta);
-    }
+    const result = await streamServerGrade(body, onDelta);
     if (!result) throw new Error('Grading was interrupted. Your draft is safe — try submitting again.');
-    pbar.style.width = '100%';
+    setP(100);
     setStage(5);
     const attempt = result.attempt;
-    if (!result.saved) {
-      const guest = storage.get(KEYS.guest, []);
-      guest.unshift(attempt);
-      storage.set(KEYS.guest, guest.slice(0, 100));
-    }
+    if (result.usage && state.me) { state.me.usage = result.usage; renderNav(); }
     state.cache.set(attempt.id, attempt);
     state.session = null;
     saveSession();
     await new Promise((r) => setTimeout(r, 450));
     overlay.remove();
     location.hash = `#/result/${attempt.id}`;
-    if (aiMode() === 'browser') startUpgrade(attempt);
   } catch (e) {
     overlay.remove();
-    toast(e.message, 'error', 7000);
+    if (e.code === 'free_limit' || e.code === 'daily_cap') openPaywall({ reason: e.code, usage: e.usage, draft: true });
+    else if (e.code === 'auth') openAuth('register', { reason: 'Log in or sign up to get your essay graded. Your draft is saved.' });
+    else toast(e.message, 'error', 7000);
   } finally {
     clearInterval(creep);
   }
@@ -810,7 +857,11 @@ async function gradeSession(s) {
 
 async function streamServerGrade(body, onDelta) {
   const res = await api('/api/grade', { method: 'POST', raw: true, body });
-  if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || `Grading failed (${res.status})`); }
+  if (!res.ok) {
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 401) { if (state.auth) logout(true); throw Object.assign(new Error('Please log in.'), { code: 'auth' }); }
+    throw Object.assign(new Error(j.error || `Grading failed (${res.status})`), { code: j.code, usage: j.usage });
+  }
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let pending = '', result = null;
@@ -829,61 +880,6 @@ async function streamServerGrade(body, onDelta) {
     }
   }
   return result;
-}
-
-// Browser-mode grading: save to the account if logged in, otherwise build the attempt locally.
-async function saveBrowserAttempt(body, grade) {
-  if (state.auth) {
-    try {
-      const { attempt } = await api('/api/attempts', { method: 'POST', body: { ...body, grade } });
-      return { attempt, saved: true };
-    } catch (e) {
-      toast(`Graded, but couldn't save to your account (${e.message}). Kept in this browser.`, 'error', 6000);
-    }
-  }
-  const spec = resolveSpec(body.sectionId, body.courseId, body.variantId);
-  const attempt = {
-    id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    ...body, unitId: body.unitId || 'any', variantId: body.variantId || null,
-    timeLimitSec: spec.minutes * 60, grade, createdAt: new Date().toISOString(),
-  };
-  return { attempt, saved: false };
-}
-
-// Browser mode writes the upgraded essay as a second, background AI call (the free tier caps reply length).
-const upgrades = new Map(); // attemptId -> { running, text, wait, error }
-
-function startUpgrade(attempt) {
-  if (upgrades.get(attempt.id)?.running) return;
-  const job = { running: true, text: '', wait: 0, error: null };
-  upgrades.set(attempt.id, job);
-  const notify = () => state.onUpgrade?.(attempt.id);
-  browserAI.gradeUpgrade(attempt, attempt.grade, {
-    onDelta: (d) => { job.text += d; job.wait = 0; notify(); },
-    onWait: (sec) => { job.wait = sec; notify(); },
-  }).then(async (u) => {
-    attempt.grade.revisedResponse = u.revisedResponse;
-    attempt.grade.revisionNotes = u.revisionNotes;
-    job.running = false;
-    await persistUpgrade(attempt);
-    notify();
-  }).catch((e) => {
-    job.running = false;
-    job.error = e.message || 'Couldn\'t write the upgraded version.';
-    notify();
-  });
-}
-
-async function persistUpgrade(a) {
-  state.cache.set(a.id, a);
-  const guest = storage.get(KEYS.guest, []);
-  const i = guest.findIndex((x) => x.id === a.id);
-  if (i >= 0) { guest[i] = a; storage.set(KEYS.guest, guest); return; }
-  if (state.auth) {
-    try {
-      await api(`/api/attempts/${a.id}/upgrade`, { method: 'POST', body: { revisedResponse: a.grade.revisedResponse, revisionNotes: a.grade.revisionNotes } });
-    } catch (e) { toast(`Couldn't save the upgraded essay: ${e.message}`, 'error'); }
-  }
 }
 
 // =========================================================================
@@ -1037,37 +1033,155 @@ async function viewResult(id) {
     },
   };
   function pending() {
-    const job = upgrades.get(a.id);
     extra.innerHTML = '';
-    if (job?.running) {
-      const live = job.text.split(/\n?\s*===\s*NOTES/i)[0];
-      ebody.innerHTML = `<div class="essay-body"><div class="essay-text">
-          <div class="upg-status"><span class="spin"></span>${job.wait > 0 ? `Free AI is cooling down — your upgrade starts in ${job.wait}s` : 'Writing your upgraded essay…'}</div>${esc(live)}<span class="caret"></span></div>
-        <div class="essay-side"><p class="muted" style="font-size:13px">The upgraded version keeps your wording where it works and adds what the rubric is missing. Notes appear when it's done.</p></div></div>`;
-    } else {
-      ebody.innerHTML = `<div class="empty"><div class="big">✨</div>
-        <p class="muted">${job?.error ? esc(job.error) : 'No upgraded version yet.'}</p>
-        <button class="btn btn-primary" id="doUpgrade">${job?.error ? 'Try again' : 'Write upgraded version'}</button></div>`;
-      $('#doUpgrade').onclick = () => { startUpgrade(a); pending(); };
-    }
+    ebody.innerHTML = '<div class="empty"><div class="big">✨</div><p class="muted">No upgraded version was saved for this attempt.</p></div>';
   }
-  let current = 'ann', raf = 0;
   $$('#etabs .tab').forEach((b) => (b.onclick = () => {
     $$('#etabs .tab').forEach((x) => x.classList.toggle('active', x === b));
-    current = b.dataset.tab;
-    tabs[current]();
+    tabs[b.dataset.tab]();
   }));
   tabs.ann();
-  state.onUpgrade = (uid) => {
-    if (uid !== a.id || raf) return;
-    raf = requestAnimationFrame(() => {
-      raf = 0;
-      const job = upgrades.get(a.id);
-      if (current !== 'ann') tabs[current]();
-      else if (job && !job.running && g.revisedResponse && !job.toasted) { job.toasted = true; toast('✨ Your upgraded essay is ready — see the other tabs.'); }
-    });
+}
+
+// =========================================================================
+// PAYWALL + CHECKOUT (display only — the server decides what's allowed)
+// =========================================================================
+const money = (cents) => `$${(cents / 100).toFixed(2)}`;
+const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) : '');
+// Pass expiry is stored as the last second of the day in US Pacific time; show that calendar day everywhere.
+const fmtPassDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/Los_Angeles' }) : '');
+
+function openPaywall({ reason = 'free_limit', usage = null, draft = false } = {}) {
+  const b = state.me?.billing || state.config?.billing || {};
+  const plans = state.config?.plans || {};
+  const u = usage || state.me?.usage;
+  if (reason === 'daily_cap') {
+    const resets = u?.resetsAt ? new Date(u.resetsAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'tomorrow';
+    openModal(`
+      <button class="icon-btn close" data-close aria-label="Close">✕</button>
+      <div style="text-align:center"><div style="font-size:46px;margin-bottom:6px">🌙</div>
+      <h2>That's today's ${plans.passDailyCap ?? 10} gradings</h2>
+      <p class="sub">Your Season Pass resets at ${esc(resets)}.${draft ? ' Your draft is saved.' : ''} Rewrite or reread today's feedback in the meantime.</p>
+      <button class="btn btn-primary" data-close>Got it</button>
+      <p class="alt" style="font-size:12.5px">Invite a friend for +${plans.referralBonus ?? 3} bonus gradings, which work on top of the daily cap. <a href="#/account">Get your link</a></p></div>`);
+    return;
+  }
+  const title = reason === 'free_limit' ? `You've used your ${plans.freeGradings ?? 3} free gradings` : `Upgrade to the ${esc(b.passName || 'Exam Season Pass')}`;
+  const m = openModal(`
+    <button class="icon-btn close" data-close aria-label="Close">✕</button>
+    <div class="eyebrow">${reason === 'free_limit' ? 'Keep practicing' : 'Exam season'}</div>
+    <h2 style="margin-top:8px">${title}</h2>
+    <p class="sub">${draft ? 'Your draft is saved. ' : ''}Get the ${esc(b.passName || 'Exam Season Pass')} and keep getting point-by-point feedback all the way to exam day.</p>
+    <div class="pw-card">
+      <div class="pw-price">${money(b.priceCents ?? 2499)} <span>one-time · no subscription</span></div>
+      <ul class="list good" style="margin-top:8px">
+        <li>Up to ${plans.passDailyCap ?? 10} gradings every day</li>
+        <li>Access through ${esc(fmtPassDate(b.passExpiresAt) || 'May 31, 2027')}</li>
+        <li>Every course and question type</li>
+      </ul>
+    </div>
+    ${b.available ? '<button class="btn btn-primary btn-lg" id="pwBuy" style="width:100%;margin-top:16px">Get the Season Pass</button>'
+      : `<p class="muted" style="margin-top:16px">${b.seasonOver ? 'The Season Pass for this exam season has ended.' : 'Checkout isn\'t open yet. Check back soon!'}</p>`}
+    <p class="alt" style="font-size:12.5px">Or invite friends: you both get +${plans.referralBonus ?? 3} gradings when they finish their first one. <a href="#/account" data-close>Get your link</a></p>
+    <p class="alt" style="font-size:11.5px">Payments by Polar (taxes calculated at checkout). <a href="/refund" target="_blank">Refund policy</a>. Scores are practice estimates, not official AP scores.</p>`);
+  $('#pwBuy', m.el)?.addEventListener('click', (e) => startCheckout(e.currentTarget));
+}
+
+async function startCheckout(btn) {
+  if (!state.auth) { openAuth('register', { reason: 'Create your account first, then you\'ll go straight to checkout.', then: () => startCheckout() }); return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Opening secure checkout…'; }
+  try {
+    const { url, manual } = await api('/api/checkout', { method: 'POST', body: {} });
+    if (manual) {
+      window.open(url, '_blank', 'noopener');
+      closeModal();
+      openModal(`<button class="icon-btn close" data-close aria-label="Close">✕</button>
+        <h2>Finish checkout in the new tab</h2>
+        <p class="sub">Use the same email as your FRQ Studio account (<b>${esc(state.auth.user.email)}</b>). Your pass is activated by hand for now, usually within a few hours. You'll see it on your Account page.</p>
+        <button class="btn btn-primary" data-close>OK</button>`);
+      return;
+    }
+    location.href = url;
+  } catch (e) {
+    toast(e.message, 'error', 6000);
+    if (btn) { btn.disabled = false; btn.textContent = 'Get the Season Pass'; }
+  }
+}
+
+// =========================================================================
+// ACCOUNT
+// =========================================================================
+async function viewAccount(params) {
+  if (!state.auth) {
+    view.innerHTML = `<div class="empty glass" style="margin-top:40px"><div class="big">👤</div><h2>Log in to see your account</h2>
+      <p class="muted">Your plan, usage and invite link live here.</p><button class="btn btn-primary" id="accLogin">Log in or sign up</button></div>`;
+    $('#accLogin').onclick = () => openAuth('register', { then: () => route() });
+    if (params.get('buy')) openAuth('register', { reason: 'Create your account first, then you\'ll go straight to checkout.', then: () => startCheckout() });
+    return;
+  }
+  view.innerHTML = '<div class="empty"><div class="orbit" style="width:70px;height:70px"><div class="core" style="inset:20px"></div><div class="sat"></div></div></div>';
+  const me = await refreshMe();
+  if (!me) { view.innerHTML = '<div class="empty glass"><p>Couldn\'t load your account. Check your connection and try again.</p></div>'; return; }
+  const { usage: u, referral: r, payments, billing: b } = me;
+  const pass = u.plan === 'pass';
+  const pct = pass ? (u.dailyCap ? u.usedToday / u.dailyCap : 0) : (u.freeLimit ? u.freeUsed / u.freeLimit : 0);
+
+  view.innerHTML = `
+    <div class="section-head" style="margin-top:40px"><div><div class="eyebrow">Account</div><h2>${esc(me.user.name)}</h2><p class="muted" style="margin:6px 0 0">${esc(me.user.email)}</p></div></div>
+    <div id="checkoutStatus"></div>
+    <div class="acct-grid">
+      <section class="card glass">
+        <h3>${pass ? '🎟️' : '🌱'} ${esc(u.planName)}</h3>
+        ${pass ? `<p class="muted">Active through <b>${esc(fmtPassDate(u.passExpiresAt))}</b>. Thanks for supporting FRQ Studio!</p>`
+          : `<p class="muted">${u.freeLeft} of ${u.freeLimit} free gradings left${u.bonusCredits ? `, plus ${u.bonusCredits} bonus` : ''}.</p>`}
+        <div class="meter"><div style="transform:scaleX(${Math.min(1, pct)})"></div></div>
+        <p class="muted" style="font-size:13px;margin-top:8px">${pass ? `${u.usedToday} of ${u.dailyCap} gradings used today · resets ${new Date(u.resetsAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : `${u.freeUsed} used`}${u.bonusCredits ? ` · ${u.bonusCredits} bonus credit${u.bonusCredits === 1 ? '' : 's'}` : ''}</p>
+        ${!pass && b.available ? `<button class="btn btn-primary" id="accBuy" style="margin-top:16px">Get the ${esc(b.passName)}: ${money(b.priceCents)}</button>` : ''}
+        ${!pass && !b.available ? `<p class="muted" style="margin-top:14px;font-size:13px">${b.seasonOver ? 'The Season Pass for this season has ended.' : 'Upgrades open soon.'}</p>` : ''}
+      </section>
+      <section class="card glass">
+        <h3>🎁 Invite friends, get gradings</h3>
+        <p class="muted">When a friend signs up with your link and finishes their first grading, you <b>both</b> get +${r.bonusPerReferral} gradings${r.maxRewards ? ` (up to ${r.maxRewards} friends)` : ''}.</p>
+        <div class="copy-row"><input class="input" id="refLink" value="${esc(r.link)}" readonly aria-label="Your invite link"><button class="btn btn-ghost" id="copyRef">Copy</button></div>
+        <p class="muted" style="font-size:13px;margin-top:10px">${r.signups} signed up · ${r.rewarded} earned you a bonus${r.wasReferred ? ' · you joined through a friend\'s link' : ''}</p>
+      </section>
+    </div>
+    ${payments.length ? `<section class="card glass" style="margin-top:18px"><h3>🧾 Purchases</h3>
+      ${payments.map((p) => `<div class="summary-row"><span>${esc(fmtDate(p.createdAt))} · ${esc(p.provider === 'manual' ? 'Pass (granted)' : 'Season Pass')}</span><span>${p.amountCents ? money(p.amountCents) : '—'} · ${esc(p.status.replace('_', ' '))}</span></div>`).join('')}
+      <p class="muted" style="font-size:12.5px;margin-top:10px">Receipts come from Polar by email. Need a refund? See the <a href="/refund" target="_blank" style="color:var(--violet)">refund policy</a>.</p></section>` : ''}
+    <details class="collapse glass"><summary>⚠️ Delete my account</summary><div class="inner">
+      <p class="muted">This permanently deletes your account, every essay and score, and your usage history. It can't be undone. A Season Pass isn't refunded automatically.</p>
+      <div class="copy-row"><input class="input" id="delPass" type="password" autocomplete="current-password" placeholder="Your password"><button class="btn btn-danger" id="delBtn">Delete everything</button></div>
+    </div></details>`;
+
+  $('#accBuy')?.addEventListener('click', (e) => startCheckout(e.currentTarget));
+  $('#copyRef').onclick = async () => {
+    try { await navigator.clipboard.writeText(r.link); toast('Invite link copied'); } catch { $('#refLink').select(); }
   };
-  onLeave(() => { state.onUpgrade = null; });
+  $('#delBtn').onclick = async () => {
+    const password = $('#delPass').value;
+    if (!password) { toast('Enter your password to confirm.', 'error'); return; }
+    if (!(await confirmModal({ title: 'Delete your account?', body: 'Your account, essays, scores and history will be permanently deleted. This cannot be undone.', ok: 'Delete permanently', danger: true }))) return;
+    try {
+      await api('/api/account/delete', { method: 'POST', body: { password } });
+      state.auth = null; state.me = null; storage.del(KEYS.auth); storage.del(KEYS.session);
+      location.href = '/';
+    } catch (e) { toast(e.message, 'error'); }
+  };
+
+  if (params.get('buy') && !pass) startCheckout($('#accBuy'));
+  if (params.get('checkout') === 'success' && !pass) {
+    // The payment webhook can lag a few seconds behind the redirect; poll until the pass shows up.
+    const box = $('#checkoutStatus');
+    box.innerHTML = '<div class="guest-note glass"><span class="spin"></span><div class="grow">Payment received. Activating your Season Pass…</div></div>';
+    let tries = 0;
+    const iv = setInterval(async () => {
+      const m2 = await refreshMe();
+      if (m2?.usage.plan === 'pass') { clearInterval(iv); toast('🎉 Season Pass active. Good luck in May!'); if (!reduceMotionQ.matches) confetti(); location.hash = '#/account'; }
+      else if (++tries > 30) { clearInterval(iv); box.innerHTML = '<div class="guest-note glass"><div class="grow">Your payment is still processing. It usually takes under a minute. Refresh this page soon, or contact support if it doesn\'t show up.</div></div>'; }
+    }, 2000);
+    onLeave(() => clearInterval(iv));
+  }
 }
 
 // =========================================================================
@@ -1092,8 +1206,8 @@ async function viewHistory() {
   const hb = $('#hbody');
   if (!hb) return;
   const guestNote = state.auth ? '' : `<div class="guest-note glass"><span style="font-size:22px">💾</span>
-    <div class="grow">You're in guest mode — this history lives only in this browser. Create an account to save it everywhere.</div>
-    <button class="btn btn-primary btn-sm" id="hSignup">Sign up</button></div>`;
+    <div class="grow">Log in to see your saved essays and scores. New here? Sign up free and get ${state.config?.plans?.freeGradings ?? 3} AI gradings.</div>
+    <button class="btn btn-primary btn-sm" id="hSignup">Sign up free</button></div>`;
 
   if (!attempts.length) {
     hb.innerHTML = `${guestNote}<div class="empty glass"><div class="big">🗂️</div><h2>No attempts yet</h2>
@@ -1132,7 +1246,7 @@ async function viewHistory() {
     $('#hlist').innerHTML = list.map((x, i) => {
       const p = x.grade.maxScore ? x.grade.score / x.grade.maxScore : 0;
       const sec = getSection(x.sectionId);
-      return `<div class="hcard glass" data-id="${esc(x.id)}" style="--i:${i}">
+      return `<div class="hcard glass" data-id="${esc(x.id)}" style="--i:${Math.min(i, 8)}">
         <div class="mini-ring">${ring(p)}<b>${x.grade.score}/${x.grade.maxScore}</b></div>
         <div class="info"><h4>${esc(x.prompt.title)}</h4>
           <div><span class="badge">${esc(sec?.abbr || '')}</span><span>${esc(COURSES[x.courseId]?.short || '')}</span><span>·</span><span>${timeAgo(x.createdAt)}</span><span>·</span><span>${x.mode === 'guided' ? '🧭' : '🎯'}</span></div></div>
@@ -1165,11 +1279,9 @@ async function viewHistory() {
 (async function boot() {
   renderNav();
   try { state.config = await api('/api/config'); } catch { /* offline */ }
-  if (state.auth) {
-    try { const { user } = await api('/api/auth/me'); state.auth.user = user; storage.set(KEYS.auth, state.auth); renderNav(); } catch { /* handled */ }
-  }
+  if (state.auth) await refreshMe();
   route();
-  if (!state.auth && !storage.get(KEYS.welcomed) && !location.hash.startsWith('#/write')) {
-    setTimeout(() => openAuth('register', { welcome: true }), 900);
+  if (!state.auth && !storage.get(KEYS.welcomed) && !location.hash.startsWith('#/account')) {
+    setTimeout(() => { if (!state.auth && !document.querySelector('.modal-back')) openAuth('register', { welcome: true }); }, 1200);
   }
 })();
