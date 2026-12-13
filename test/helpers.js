@@ -15,6 +15,8 @@ delete process.env.ADMIN_SECRET;
 delete process.env.RESEND_API_KEY;
 delete process.env.BREVO_API_KEY;
 process.env.EMAIL_LOG = 'off';
+process.env.AI_OVERLOAD_RETRY_DELAY_MS = '10';
+delete process.env.ANTHROPIC_MODEL;
 process.env.POLAR_WEBHOOK_SECRET = WEBHOOK_SECRET;
 process.env.POLAR_PRODUCT_ID = 'prod_test';
 
