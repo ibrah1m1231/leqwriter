@@ -304,7 +304,9 @@ export function createApp({ db, jwtSecret, limits = {} }) {
       return res.status(400).json({ error: 'Missing prompt.' });
     }
     if (response.trim().split(/\s+/).length < 5) return res.status(400).json({ error: 'Write a bit more before submitting.' });
-    if (response.length > 40000) return res.status(400).json({ error: 'Response is too long.' });
+    if (response.length > 40000) {
+      return res.status(400).json({ code: 'too_long', error: "Your response is over 40,000 characters. Shorten it a little and submit again. This didn't use up a grading." });
+    }
     const timed = req.body.timed !== false;
     const gmode = mode === 'guided' ? 'guided' : 'normal';
 
