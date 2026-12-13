@@ -121,19 +121,42 @@ export function mountPages(app, { db, root, jwtSecret }) {
     app.get(`/${p.slug}`, (req, res) => { trackView(req, 'seo_view', `/${p.slug}`); sendHtml(res, html); });
   }
 
+  // Effective date of the legal pages: LEGAL_EFFECTIVE_DATE, or the first day this server ran against this
+  // database (the deploy date), remembered in app_meta so restarts don't change it.
+  let effectiveDate = null;
+  const ready = (async () => {
+    let iso = config.legalEffectiveDate;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: config.dailyResetTz }).format(new Date()); // YYYY-MM-DD
+      await db.query("INSERT INTO app_meta (key, value) VALUES ('legal_effective_date', $1) ON CONFLICT (key) DO NOTHING", [today]);
+      const { rows } = await db.query("SELECT value FROM app_meta WHERE key = 'legal_effective_date'");
+      iso = rows[0]?.value || today;
+    }
+    effectiveDate = new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' });
+  })().catch((e) => { console.error('[pages] could not set the legal effective date', e.message); });
+
+  const supportLink = `<a href="mailto:${esc(config.supportEmail)}">${esc(config.supportEmail)}</a>`;
   const legal = [
     ['terms', 'Terms of Service — FRQ Studio', 'The rules for using FRQ Studio.'],
     ['privacy', 'Privacy Policy — FRQ Studio', 'What FRQ Studio collects, why, who can see it, and how to delete your data.'],
     ['refund', 'Refund Policy — FRQ Studio', 'How refunds work for the FRQ Studio Exam Season Pass.'],
   ];
   for (const [slug, title, description] of legal) {
-    const html = layout({
+    let html = null;
+    const render = () => layout({
       title, description, canonicalPath: `/${slug}`,
       body: `<article class="s-section s-narrow s-legal">${read(`${slug}.html`)
         .replaceAll('{{FREE}}', String(config.freeGradings)).replaceAll('{{CAP}}', String(config.passDailyCap))
-        .replaceAll('{{PRICE}}', (config.passPriceCents / 100).toFixed(2)).replaceAll('{{PASS}}', esc(config.passName))}</article>`,
+        .replaceAll('{{PRICE}}', (config.passPriceCents / 100).toFixed(2)).replaceAll('{{PASS}}', esc(config.passName))
+        .replaceAll('{{SUPPORT_LINK}}', supportLink)
+        .replaceAll('{{EFFECTIVE_DATE}}', esc(effectiveDate || 'the date this page was published'))}</article>`,
     });
-    app.get(`/${slug}`, (_req, res) => sendHtml(res, html));
+    app.get(`/${slug}`, async (_req, res) => {
+      await ready;
+      const out = html ?? render();
+      if (effectiveDate) html = out; // cache only once the real date is known
+      sendHtml(res, out);
+    });
   }
 
   // The practice app (SPA). Old links like /#/history are forwarded by landing.js.

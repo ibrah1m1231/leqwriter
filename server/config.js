@@ -47,7 +47,10 @@ export const config = {
     from: env.EMAIL_FROM || 'FRQ Studio <noreply@example.com>', // must be a sender your provider has verified
   },
   resetTokenMinutes: num(env.RESET_TOKEN_MINUTES, 60),
-  supportEmail: env.SUPPORT_EMAIL || '', // shown when email isn't set up, and in legal pages later
+  supportEmail: env.SUPPORT_EMAIL || 'frq.studio.support@gmail.com', // legal pages, data requests, reset fallback
+  // Effective date shown on Terms/Privacy/Refund. Empty = the day this server first ran against its database
+  // (i.e. the deploy date), stored in app_meta. Set it (e.g. 2027-01-05) when you publish changed policies.
+  legalEffectiveDate: env.LEGAL_EFFECTIVE_DATE || '',
 
   // ---- Admin ----
   adminSecret: env.ADMIN_SECRET || '', // optional second factor for /admin
