@@ -1,11 +1,12 @@
 # Render Blueprint — New + > Blueprint, point it at this repo.
+# Secrets marked `sync: false` are entered by hand in the Render dashboard (never committed).
 services:
   - type: web
     name: frq-studio
     runtime: node
     plan: free
     buildCommand: npm ci
-    startCommand: npm start
+    startCommand: npm start   # runs the idempotent database migration on every start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
@@ -16,6 +17,20 @@ services:
         fromDatabase:
           name: frq-studio-db
           property: connectionString
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: POLAR_ACCESS_TOKEN
+        sync: false
+      - key: POLAR_PRODUCT_ID
+        sync: false
+      - key: POLAR_WEBHOOK_SECRET
+        sync: false
+      - key: POLAR_SERVER
+        value: sandbox
+      - key: ADMIN_SECRET
+        sync: false
 
 databases:
   - name: frq-studio-db
