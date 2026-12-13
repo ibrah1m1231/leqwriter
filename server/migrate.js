@@ -113,6 +113,18 @@ CREATE INDEX IF NOT EXISTS admin_audit_target_idx ON admin_audit(target_user_id,
 CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+-- Password reset: bumping token_version logs out every existing session (JWTs carry it as "tv").
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+-- Only a SHA-256 of each reset token is stored, so a database leak can't be used to reset passwords.
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS password_resets_user_idx ON password_resets(user_id, created_at DESC);
 `;
 
 export const newReferralCode = () => crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').slice(0, 8).toUpperCase();
@@ -160,6 +172,7 @@ export async function migrate(db, { log = () => {} } = {}) {
   // Gradings interrupted by a crash/restart never finished: release them so they don't count.
   await db.query(`UPDATE usage_ledger SET status = 'failed', error = 'interrupted', completed_at = now()
     WHERE status = 'pending' AND created_at < now() - interval '15 minutes'`);
-  await db.query(`INSERT INTO app_meta (key, value) VALUES ('schema_version', '2')
+  await db.query("DELETE FROM password_resets WHERE expires_at < now() - interval '1 day'");
+  await db.query(`INSERT INTO app_meta (key, value) VALUES ('schema_version', '3')
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
 }

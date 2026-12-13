@@ -18,6 +18,7 @@ import { canonicalEmail, EMAIL_RE, sha, isUuid } from './util.js';
 import { adminRouter } from './admin.js';
 import { mountPages } from './pages.js';
 import { deleteUserData } from './account.js';
+import { sendEmail, emailInfo, passwordResetEmail } from './email.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -66,16 +67,17 @@ export function createApp({ db, jwtSecret, limits = {} }) {
   app.use((req, _res, next) => { req.body ??= {}; next(); });
 
   // ---- auth ----
-  const signToken = (u) => jwt.sign({ sub: u.id }, jwtSecret, { expiresIn: '30d' });
+  // "tv" = the user's token_version; a password reset bumps it, which logs out every older session.
+  const signToken = (u) => jwt.sign({ sub: u.id, tv: u.token_version || 0 }, jwtSecret, { expiresIn: '30d' });
   const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, ...(u.is_admin ? { isAdmin: true } : {}) });
 
   app.use('/api', async (req, _res, next) => {
     const h = req.headers.authorization || '';
     if (h.startsWith('Bearer ')) {
       try {
-        const { sub } = jwt.verify(h.slice(7), jwtSecret);
+        const { sub, tv = 0 } = jwt.verify(h.slice(7), jwtSecret);
         const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [sub]);
-        if (rows[0] && !rows[0].disabled_at) {
+        if (rows[0] && !rows[0].disabled_at && tv === (rows[0].token_version || 0)) {
           req.user = rows[0];
           noteActivity(db, req.user.id);
         }
@@ -145,6 +147,63 @@ export function createApp({ db, jwtSecret, limits = {} }) {
     res.json({ token: signToken(user), user: publicUser(user) });
   });
 
+  // ---- password reset ----
+  // Same answer whether or not the email has an account, and the email is sent in the background,
+  // so neither the response nor its timing reveals who has an account.
+  const forgotLimit = rl(15 * 60_000, L.forgot ?? 5, 'Too many reset requests. Wait a few minutes and try again.', byIp);
+  app.post('/api/auth/forgot', forgotLimit, async (req, res) => {
+    if (!emailInfo().enabled) {
+      return res.status(503).json({ code: 'reset_off', error: config.supportEmail
+        ? `Password reset by email isn't switched on yet. Email ${config.supportEmail} from your account email and we'll help.`
+        : "Password reset by email isn't switched on yet. Contact support and we'll help." });
+    }
+    const email = String(req.body.email || '').trim().toLowerCase().slice(0, 254);
+    if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Please enter a valid email.' });
+    const minutes = config.resetTokenMinutes;
+    res.json({ ok: true, minutes });
+    try {
+      const { rows } = await db.query('SELECT id, name, email FROM users WHERE email = $1 AND disabled_at IS NULL', [email]);
+      const user = rows[0];
+      if (!user) return;
+      // At most 3 reset emails per account per hour, so nobody can flood someone's inbox.
+      const { rows: recent } = await db.query(
+        "SELECT COUNT(*)::int AS n FROM password_resets WHERE user_id = $1 AND created_at > now() - interval '1 hour'", [user.id]);
+      if (recent[0].n >= 3) return;
+      const token = crypto.randomBytes(32).toString('base64url');
+      await db.query(`INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(mins => $3))`,
+        [sha(token), user.id, minutes]);
+      await recordEvent(db, { userId: user.id, type: 'password_reset_requested' });
+      // The token rides in the URL fragment (#…), which browsers never send to servers or in Referer headers.
+      const base = config.appUrl || `${req.protocol}://${req.get('host')}`;
+      await sendEmail({ to: user.email, ...passwordResetEmail({ name: user.name, link: `${base}/app#/reset?token=${token}`, minutes }) });
+    } catch (e) {
+      console.error('[reset] could not send reset email:', e.message);
+    }
+  });
+
+  app.post('/api/auth/reset', authLimit, async (req, res) => {
+    const token = String(req.body.token || '');
+    const password = String(req.body.password || '');
+    if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+    const invalid = () => res.status(400).json({ code: 'reset_invalid', error: 'This reset link is invalid or has expired. Request a new one.' });
+    if (!/^[A-Za-z0-9_-]{30,100}$/.test(token)) return invalid();
+    const hash = await bcrypt.hash(password, 10);
+    const user = await db.tx(async (q) => {
+      // Claim the token atomically: a second use (or a race) finds used_at already set.
+      const { rows } = await q.query(`UPDATE password_resets SET used_at = now()
+        WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id`, [sha(token)]);
+      if (!rows[0]) return null;
+      const { rows: u } = await q.query(`UPDATE users SET password_hash = $2, token_version = token_version + 1, last_login_at = now(), last_active_at = now()
+        WHERE id = $1 AND disabled_at IS NULL RETURNING *`, [rows[0].user_id, hash]);
+      if (!u[0]) return null;
+      await q.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [u[0].id]);
+      return u[0];
+    });
+    if (!user) return invalid();
+    await recordEvent(db, { userId: user.id, type: 'password_reset_completed' });
+    res.json({ token: signToken(user), user: publicUser(user) });
+  });
+
   app.get('/api/auth/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
 
   // Everything the account UI needs: plan, remaining usage, referral link, payment availability.
@@ -186,6 +245,7 @@ export function createApp({ db, jwtSecret, limits = {} }) {
   // ---- config ----
   app.get('/api/config', (_req, res) => res.json({
     ai: { mode: aiInfo.mode },
+    auth: { passwordReset: emailInfo().enabled, supportEmail: config.supportEmail || null },
     plans: { freeGradings: config.freeGradings, passDailyCap: config.passDailyCap, referralBonus: config.referralBonus },
     billing: paymentsInfo(),
   }));

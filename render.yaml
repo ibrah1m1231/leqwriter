@@ -11,6 +11,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: NODE_ENV
+        value: production
       - key: JWT_SECRET
         generateValue: true
       - key: DATABASE_URL
@@ -30,6 +32,15 @@ services:
       - key: POLAR_SERVER
         value: sandbox
       - key: ADMIN_SECRET
+        sync: false
+      # Password-reset email: set RESEND_API_KEY or BREVO_API_KEY, plus EMAIL_FROM and SUPPORT_EMAIL.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: SUPPORT_EMAIL
         sync: false
 
 databases:

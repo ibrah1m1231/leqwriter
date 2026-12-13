@@ -18,14 +18,15 @@ MOCK_AI=on npm start          # fake AI, no key, no cost
 ```
 
 Open http://localhost:3000. With no `DATABASE_URL`, data goes to an embedded Postgres in `./data/pglite`, which needs no setup.
-All settings are documented in [`.env.example`](.env.example). To use a `.env` file, run `node --env-file=.env server.js`.
+All settings are documented in [`.env.example`](.env.example). Copy it to `.env`: `npm start` and the npm scripts load `.env` automatically (real environment variables win). The tests never read it.
 
 ## Scripts
 
 | Command | What it does |
 | --- | --- |
 | `npm start` | Runs the server. Applies the database migration first (idempotent). |
-| `npm test` | Runs the automated tests (in-memory DB, mock AI): plan gating, usage counting, webhooks, admin access. |
+| `npm test` | Runs the automated tests (in-memory DB, mock AI): plan gating, usage counting, webhooks, admin access, password reset. |
+| `npm run test:pg` | Runs the same tests on a real Postgres (`TEST_DATABASE_URL`), each file in a throwaway schema that is dropped afterwards. |
 | `npm run migrate` | Runs the migration by hand. Safe to repeat. |
 | `npm run make-admin -- you@example.com` | Makes an existing account an admin. Add `--remove` to undo. |
 | `npm run grant-pass -- student@example.com [--amount 24.99]` | Grants the Season Pass by hand. Add `--revoke` to take it away. |
@@ -44,6 +45,15 @@ The scripts use the same database as the server: `DATABASE_URL` when it's set, o
 **Notes**
 - Render's free Postgres expires after a limited period. Before real customers arrive, either upgrade it to a paid instance or point `DATABASE_URL` at a free Neon or Supabase database.
 - Free web services sleep when idle, so the first request after a pause can take up to a minute.
+
+## Password reset
+
+"Forgot your password?" in the login box emails a link to `/app#/reset?token=…`.
+- The token is 32 random bytes, works once and expires after `RESET_TOKEN_MINUTES` (60). Only its SHA-256 is stored.
+- The token sits in the URL fragment, so browsers never send it to the server logs or in a Referer header.
+- `/api/auth/forgot` gives the same answer whether or not the email has an account, and sends the email in the background. It allows 5 requests per 15 minutes per IP and 3 emails per account per hour.
+- Resetting bumps the user's `token_version`, which logs out every existing session.
+- **Email:** set `RESEND_API_KEY` or `BREVO_API_KEY` plus `EMAIL_FROM`. Without one, development prints the link to the server log, and production asks people to contact `SUPPORT_EMAIL`.
 
 ## Payments (Polar)
 

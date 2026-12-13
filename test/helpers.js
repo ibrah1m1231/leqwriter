@@ -1,5 +1,7 @@
 // Test harness: an in-memory database + mock AI + the real Express app on a random port.
 // Env must be set before the server modules are imported (they read it at load time).
+// Set TEST_DATABASE_URL to run the same tests on a real Postgres (e.g. a Neon branch): each test file then
+// gets its own throwaway schema, which is dropped afterwards. Nothing outside that schema is touched.
 import crypto from 'node:crypto';
 
 export const WEBHOOK_SECRET = `whsec_${Buffer.from('test-webhook-secret-0123456789abcdef').toString('base64')}`;
@@ -10,9 +12,13 @@ delete process.env.ANTHROPIC_API_KEY;
 delete process.env.DATABASE_URL;
 delete process.env.POLAR_ACCESS_TOKEN;
 delete process.env.ADMIN_SECRET;
+delete process.env.RESEND_API_KEY;
+delete process.env.BREVO_API_KEY;
+process.env.EMAIL_LOG = 'off';
 process.env.POLAR_WEBHOOK_SECRET = WEBHOOK_SECRET;
 process.env.POLAR_PRODUCT_ID = 'prod_test';
 
+const TEST_PG = process.env.TEST_DATABASE_URL || '';
 const { createDb } = await import('../server/db.js');
 const { migrate } = await import('../server/migrate.js');
 const { createApp } = await import('../server/app.js');
@@ -24,9 +30,18 @@ const ESSAY = 'The Market Revolution transformed the American economy between 18
   + 'These changes created a national market and new class divisions.';
 
 export async function startServer() {
-  const db = await createDb({ memory: true });
+  let db, dropSchema = async () => {};
+  if (TEST_PG) {
+    const schema = `frq_test_${crypto.randomBytes(5).toString('hex')}`;
+    const admin = await createDb({ url: TEST_PG });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    db = await createDb({ url: TEST_PG, schema });
+    dropSchema = async () => { await admin.query(`DROP SCHEMA ${schema} CASCADE`); await admin.close(); };
+  } else {
+    db = await createDb({ memory: true });
+  }
   await migrate(db);
-  const app = createApp({ db, jwtSecret: 'test-secret', limits: { auth: 10000, register: 10000, grade: 10000, generate: 10000 } });
+  const app = createApp({ db, jwtSecret: 'test-secret', limits: { auth: 10000, register: 10000, grade: 10000, generate: 10000, forgot: 10000 } });
   const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -74,7 +89,7 @@ export async function startServer() {
   });
 
   const me = async (token) => (await req('GET', '/api/me', { token })).json;
-  const close = async () => { await new Promise((r) => server.close(r)); await db.close(); };
+  const close = async () => { await new Promise((r) => server.close(r)); await db.close(); await dropSchema(); };
 
   return { db, base, req, signup, grade, webhook, order, me, close };
 }

@@ -3,6 +3,8 @@ const num = (v, d) => (v === undefined || v === '' || !Number.isFinite(Number(v)
 const env = process.env;
 
 export const config = {
+  // Render sets RENDER=true on its services, so a missing NODE_ENV there still counts as production.
+  isProduction: env.NODE_ENV === 'production' || env.RENDER === 'true',
   appUrl: (env.APP_URL || '').replace(/\/+$/, ''), // e.g. https://frqstudio.com — used for checkout return URLs and canonical links
 
   // ---- Plans ----
@@ -37,6 +39,15 @@ export const config = {
     server: env.POLAR_SERVER === 'production' ? 'production' : 'sandbox',
   },
   checkoutUrl: env.CHECKOUT_URL || '', // manual-mode fallback link (e.g. a Polar checkout link)
+
+  // ---- Email (password resets) ----
+  email: {
+    resendKey: env.RESEND_API_KEY || '',
+    brevoKey: env.BREVO_API_KEY || '',
+    from: env.EMAIL_FROM || 'FRQ Studio <noreply@example.com>', // must be a sender your provider has verified
+  },
+  resetTokenMinutes: num(env.RESET_TOKEN_MINUTES, 60),
+  supportEmail: env.SUPPORT_EMAIL || '', // shown when email isn't set up, and in legal pages later
 
   // ---- Admin ----
   adminSecret: env.ADMIN_SECRET || '', // optional second factor for /admin

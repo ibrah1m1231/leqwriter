@@ -442,6 +442,7 @@ const TYPE_LABELS = {
   checkout_started: 'Started checkout', purchase_completed: 'Purchase completed', refund: 'Refunded', pass_granted: 'Pass granted', pass_revoked: 'Pass revoked',
   bonus_earned: 'Bonus earned', bonus_spent: 'Bonus spent', usage_reset: 'Usage reset', account_disabled: 'Account disabled', account_enabled: 'Account enabled',
   grading_ok: 'Graded', grading_failed: 'Grading failed', grading_pending: 'Grading in progress', generate_ok: 'Generated prompt', generate_failed: 'Generation failed',
+  password_reset_requested: 'Asked for password reset', password_reset_completed: 'Reset password',
   demo_view: 'Viewed demo', pricing_view: 'Viewed pricing', landing_view: 'Landing view', seo_view: 'SEO page view',
 };
 const label = (t) => TYPE_LABELS[t] || t.replace(/^admin_/, 'Admin: ').replace(/_/g, ' ');

@@ -5,7 +5,7 @@ export const EVENT_TYPES = new Set([
   'landing_view', 'seo_view', 'signup', 'login', 'active', 'generate', 'grading_completed', 'grading_failed',
   'paywall_shown', 'checkout_started', 'purchase_completed', 'refund', 'pass_granted', 'pass_revoked', 'pass_expired',
   'bonus_earned', 'bonus_spent', 'referral_signup', 'account_disabled', 'account_enabled', 'usage_reset',
-  'account_deleted_self', 'demo_view', 'pricing_view',
+  'account_deleted_self', 'password_reset_requested', 'password_reset_completed', 'demo_view', 'pricing_view',
 ]);
 
 // The only types the browser may report itself (stored with source='client').

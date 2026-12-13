@@ -574,3 +574,9 @@ del.d { background: rgba(248,113,113,.12); color: #fca5a5; text-decoration: line
 .copy-row .input { flex: 1; min-width: 0; }
 @media (max-width: 820px) { .acct-grid { grid-template-columns: 1fr; } .upgrade-btn { display: none; } }
 @media (max-width: 480px) { .usage-pill { padding: 5px 9px; font-size: 11.5px; } .pill-long { display: none; } .nav-links a { padding: 8px 8px; } }
+
+/* Password reset page */
+.reset-page { padding: 40px 16px 64px; }
+.reset-card { max-width: 440px; margin: 0 auto; padding: 28px; }
+.reset-card h1 { font-size: 26px; margin: 6px 0 8px; }
+.reset-card form { margin-top: 18px; }

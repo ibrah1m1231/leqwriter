@@ -32,7 +32,7 @@ async function api(path, { method = 'GET', body, raw = false } = {}) {
   const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && state.auth && path !== '/api/auth/login') { logout(true); }
+  if (res.status === 401 && state.auth && !path.startsWith('/api/auth/')) { logout(true); }
   if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, code: data.code, usage: data.usage });
   return data;
 }
@@ -60,6 +60,7 @@ function route() {
   else if (parts[0] === 'result' && parts[1]) viewResult(parts[1]);
   else if (parts[0] === 'history') viewHistory();
   else if (parts[0] === 'account') viewAccount(params);
+  else if (parts[0] === 'reset') viewReset(params);
   else { location.hash = '#/'; return; }
   enterAnim(view);
 }
@@ -218,6 +219,7 @@ function openAuth(mode = 'login', { welcome = false, reason = '', then = null } 
         <div class="form-err" id="authErr"></div>
         <button class="btn btn-primary btn-lg" type="submit">${isReg ? 'Create account' : 'Log in'}</button>
       </form>
+      ${!isReg ? '<p class="alt" style="font-size:13px;margin-top:10px"><a href="#" id="forgotLink">Forgot your password?</a></p>' : ''}
       ${isReg ? '<p class="alt" style="font-size:12px">By signing up you agree to the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</p>' : ''}
       <div class="divider">or</div>
       <button class="btn btn-ghost" data-close>Just browse for now</button>`;
@@ -227,6 +229,8 @@ function openAuth(mode = 'login', { welcome = false, reason = '', then = null } 
     const seg = $('#authSeg', m.el);
     placeInk(seg);
     $$('[data-m]', seg).forEach((b) => (b.onclick = () => { m.el.innerHTML = render(b.dataset.m); $$('[data-close]', m.el).forEach((x) => (x.onclick = m.close)); wire(b.dataset.m); }));
+    const forgot = $('#forgotLink', m.el);
+    if (forgot) forgot.onclick = (e) => { e.preventDefault(); openForgot($('#aEmail', m.el).value); };
     $('#authForm', m.el).onsubmit = async (e) => {
       e.preventDefault();
       const btn = $('button[type=submit]', m.el);
@@ -246,6 +250,94 @@ function openAuth(mode = 'login', { welcome = false, reason = '', then = null } 
     setTimeout(() => $('input', m.el)?.focus(), 50);
   };
   wire(mode);
+}
+
+// "Forgot password?" → emails a one-time link to #/reset?token=… (see viewReset).
+function openForgot(prefill = '') {
+  const auth = state.config?.auth;
+  if (auth && !auth.passwordReset) {
+    return openModal(`<button class="icon-btn close" data-close aria-label="Close">✕</button>
+      <h2>Reset your password</h2>
+      <p class="sub">Password reset by email isn't switched on yet. ${auth.supportEmail ? `Email <b>${esc(auth.supportEmail)}</b> from your account email and we'll help.` : "Contact support and we'll help."}</p>
+      <button class="btn btn-ghost" data-close>Close</button>`);
+  }
+  const m = openModal(`<button class="icon-btn close" data-close aria-label="Close">✕</button>
+    <div class="eyebrow">Forgot your password?</div>
+    <h2 style="margin-top:8px">Get a reset link</h2>
+    <p class="sub">Enter your account email. If there's an account for it, we'll email you a link to choose a new password.</p>
+    <form id="forgotForm" novalidate>
+      <div class="field"><label for="fEmail">Email</label><input class="input" id="fEmail" type="email" autocomplete="email" placeholder="you@school.edu" required value="${esc(prefill)}"></div>
+      <div class="form-err" id="fErr"></div>
+      <button class="btn btn-primary btn-lg" type="submit">Send reset link</button>
+    </form>
+    <p class="alt" style="font-size:13px;margin-top:10px"><a href="#" id="backToLogin">Back to log in</a></p>`);
+  $('#backToLogin', m.el).onclick = (e) => { e.preventDefault(); openAuth('login'); };
+  $('#forgotForm', m.el).onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('button[type=submit]', m.el);
+    const err = $('#fErr', m.el);
+    err.textContent = '';
+    btn.disabled = true; btn.textContent = 'Sending…';
+    const email = $('#fEmail', m.el).value.trim();
+    try {
+      const r = await api('/api/auth/forgot', { method: 'POST', body: { email } });
+      m.el.innerHTML = `<button class="icon-btn close" data-close aria-label="Close">✕</button>
+        <h2>Check your email</h2>
+        <p class="sub">If there's an FRQ Studio account for <b>${esc(email)}</b>, a reset link is on its way. It works once and expires in ${Number(r.minutes) || 60} minutes. Check your spam folder if it isn't there in a couple of minutes.</p>
+        <button class="btn btn-ghost" data-close>Done</button>`;
+      $$('[data-close]', m.el).forEach((b) => (b.onclick = m.close));
+    } catch (ex) {
+      err.textContent = ex.message;
+      btn.disabled = false; btn.textContent = 'Send reset link';
+    }
+  };
+  setTimeout(() => $('#fEmail', m.el)?.focus(), 50);
+  return m;
+}
+
+function viewReset(params) {
+  const token = params.get('token') || '';
+  // Drop the token from the address bar and history once it has been read.
+  if (token) history.replaceState(null, '', `${location.pathname}#/reset`);
+  if (!token) {
+    view.innerHTML = `<div class="reset-page"><div class="card glass reset-card">
+      <h1>Reset link missing</h1>
+      <p class="muted">Open the link from your reset email again, or ask for a new one.</p>
+      <button class="btn btn-primary" id="rNew">Send a new link</button></div></div>`;
+    $('#rNew').onclick = () => openForgot();
+    return;
+  }
+  view.innerHTML = `<div class="reset-page"><div class="card glass reset-card">
+    <div class="eyebrow">Account</div>
+    <h1>Choose a new password</h1>
+    <p class="muted">Saving it signs you out on every other device.</p>
+    <form id="resetForm" novalidate>
+      <div class="field"><label for="rPass">New password</label><input class="input" id="rPass" type="password" autocomplete="new-password" placeholder="At least 8 characters" required></div>
+      <div class="field"><label for="rPass2">Type it again</label><input class="input" id="rPass2" type="password" autocomplete="new-password" required></div>
+      <div class="form-err" id="rErr"></div>
+      <button class="btn btn-primary btn-lg" type="submit">Save new password</button>
+    </form></div></div>`;
+  $('#resetForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('#resetForm button[type=submit]');
+    const err = $('#rErr');
+    const p1 = $('#rPass').value, p2 = $('#rPass2').value;
+    err.textContent = '';
+    if (p1.length < 8) { err.textContent = 'Password must be at least 8 characters.'; return; }
+    if (p1 !== p2) { err.textContent = "The two passwords don't match."; return; }
+    btn.disabled = true; btn.textContent = 'Saving…';
+    try {
+      const data = await api('/api/auth/reset', { method: 'POST', body: { token, password: p1 } });
+      state.afterAuth = () => { location.hash = '#/account'; };
+      await afterLogin(data);
+      toast('Password updated. You\'re logged in.');
+    } catch (ex) {
+      err.innerHTML = `${esc(ex.message)}${ex.code === 'reset_invalid' ? ' <a href="#" id="rAgain">Send a new link</a>' : ''}`;
+      $('#rAgain')?.addEventListener('click', (ev) => { ev.preventDefault(); openForgot(); });
+      btn.disabled = false; btn.textContent = 'Save new password';
+    }
+  };
+  setTimeout(() => $('#rPass')?.focus(), 50);
 }
 
 // Segmented-control / tab "ink" indicator
