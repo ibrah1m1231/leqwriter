@@ -122,6 +122,8 @@ function renderNav() {
 }
 document.addEventListener('click', () => $('#userMenu')?.classList.remove('open'));
 
+const MAX_RESPONSE_CHARS = 40000; // same limit as the server (server/app.js)
+
 async function refreshMe() {
   if (!state.auth) { state.me = null; return null; }
   try {
@@ -175,14 +177,46 @@ async function afterLogin(data, { isNew = false, message = '' } = {}) {
 // =========================================================================
 // Modals
 // =========================================================================
+let modalSeq = 0;
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 function openModal(inner, { onClose } = {}) {
   const root = $('#modalRoot');
-  root.innerHTML = `<div class="modal-back"><div class="modal glass" role="dialog" aria-modal="true">${inner}</div></div>`;
+  const opener = document.activeElement;
+  root.innerHTML = `<div class="modal-back"><div class="modal glass" role="dialog" aria-modal="true" tabindex="-1">${inner}</div></div>`;
   const back = $('.modal-back', root);
-  const close = () => { root.innerHTML = ''; onClose?.(); };
+  const el = $('.modal', root);
+  // Screen readers announce the dialog by its heading (re-applied when a modal re-renders itself, e.g. auth tabs).
+  const label = () => {
+    const h = el.querySelector('h1, h2, h3');
+    if (!h) return el.removeAttribute('aria-labelledby');
+    if (!h.id) h.id = `modalTitle${++modalSeq}`;
+    el.setAttribute('aria-labelledby', h.id);
+  };
+  label();
+  const mo = new MutationObserver(label);
+  mo.observe(el, { childList: true });
+  const onKey = (e) => {
+    if (!root.contains(el)) { document.removeEventListener('keydown', onKey); mo.disconnect(); return; } // replaced or cleared
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if (e.key !== 'Tab') return;
+    const f = $$(FOCUSABLE, el).filter((x) => x.offsetParent !== null);
+    if (!f.length) { e.preventDefault(); el.focus(); return; }
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === el)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  document.addEventListener('keydown', onKey);
+  const close = () => {
+    document.removeEventListener('keydown', onKey);
+    mo.disconnect();
+    root.innerHTML = '';
+    onClose?.();
+    if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus();
+  };
   back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
   $$('[data-close]', root).forEach((b) => (b.onclick = close));
-  return { el: $('.modal', root), close };
+  setTimeout(() => { if (root.contains(el) && !el.contains(document.activeElement)) el.focus(); }, 60);
+  return { el, close };
 }
 function closeModal() { $('#modalRoot').innerHTML = ''; }
 
@@ -216,7 +250,7 @@ function openAuth(mode = 'login', { welcome = false, reason = '', then = null } 
         ${isReg ? '<div class="field"><label for="aName">Name</label><input class="input" id="aName" autocomplete="name" placeholder="Your name" required></div>' : ''}
         <div class="field"><label for="aEmail">Email</label><input class="input" id="aEmail" type="email" autocomplete="email" placeholder="you@school.edu" required></div>
         <div class="field"><label for="aPass">Password</label><input class="input" id="aPass" type="password" autocomplete="${isReg ? 'new-password' : 'current-password'}" placeholder="${isReg ? 'At least 8 characters' : '••••••••'}" required></div>
-        <div class="form-err" id="authErr"></div>
+        <div class="form-err" role="alert" id="authErr"></div>
         <button class="btn btn-primary btn-lg" type="submit">${isReg ? 'Create account' : 'Log in'}</button>
       </form>
       ${!isReg ? '<p class="alt" style="font-size:13px;margin-top:10px"><a href="#" id="forgotLink">Forgot your password?</a></p>' : ''}
@@ -267,7 +301,7 @@ function openForgot(prefill = '') {
     <p class="sub">Enter your account email. If there's an account for it, we'll email you a link to choose a new password.</p>
     <form id="forgotForm" novalidate>
       <div class="field"><label for="fEmail">Email</label><input class="input" id="fEmail" type="email" autocomplete="email" placeholder="you@school.edu" required value="${esc(prefill)}"></div>
-      <div class="form-err" id="fErr"></div>
+      <div class="form-err" role="alert" id="fErr"></div>
       <button class="btn btn-primary btn-lg" type="submit">Send reset link</button>
     </form>
     <p class="alt" style="font-size:13px;margin-top:10px"><a href="#" id="backToLogin">Back to log in</a></p>`);
@@ -314,7 +348,7 @@ function viewReset(params) {
     <form id="resetForm" novalidate>
       <div class="field"><label for="rPass">New password</label><input class="input" id="rPass" type="password" autocomplete="new-password" placeholder="At least 8 characters" required></div>
       <div class="field"><label for="rPass2">Type it again</label><input class="input" id="rPass2" type="password" autocomplete="new-password" required></div>
-      <div class="form-err" id="rErr"></div>
+      <div class="form-err" role="alert" id="rErr"></div>
       <button class="btn btn-primary btn-lg" type="submit">Save new password</button>
     </form></div></div>`;
   $('#resetForm').onsubmit = async (e) => {
@@ -751,7 +785,7 @@ function viewWrite() {
       <aside class="panel glass">${promptPanelHtml(s.prompt, s.sectionId)}</aside>
       <div class="editor-wrap glass">
         <div class="editor-head"><span>Your response</span><span class="saved" id="saved">Draft saved</span></div>
-        <textarea class="editor ${section.id === 'csa' ? 'code' : ''}" id="editor" spellcheck="${section.id !== 'csa'}" placeholder="${esc(PLACEHOLDERS[section.id] || 'Start writing your response…')}"></textarea>
+        <textarea class="editor ${section.id === 'csa' ? 'code' : ''}" id="editor" aria-label="Your response" spellcheck="${section.id !== 'csa'}" placeholder="${esc(PLACEHOLDERS[section.id] || 'Start writing your response…')}"></textarea>
       </div>
       ${s.mode === 'guided' ? guidePanelHtml(section, s) : ''}
     </div>`;
@@ -825,7 +859,9 @@ function viewWrite() {
     saveSession();
     route();
   };
+  let submitting = false;
   $('#submitBtn').onclick = async () => {
+    if (submitting) return;
     if (wordCount(editor.value) < 5) { toast('Write a little more before submitting.', 'error'); return; }
     if (s.timed && s.elapsed < s.limitSec * 0.5 && wordCount(editor.value) < 80) {
       const ok = await confirmModal({ title: 'Submit already?', body: `You still have ${fmtTime(s.limitSec - s.elapsed)} left and ${wordCount(editor.value)} words. Submit anyway?`, ok: 'Submit' });
@@ -835,10 +871,20 @@ function viewWrite() {
   };
 
   async function submit() {
-    s.running = false;
-    s.response = editor.value;
-    saveSession();
-    await gradeSession(s);
+    if (submitting) return; // double click / Enter + "Submit now": grade once
+    if (editor.value.length > MAX_RESPONSE_CHARS) {
+      toast(`Your response is over ${MAX_RESPONSE_CHARS.toLocaleString()} characters. Shorten it a little, then submit. Your draft is saved.`, 'error', 7000);
+      return;
+    }
+    submitting = true;
+    try {
+      s.running = false;
+      s.response = editor.value;
+      saveSession();
+      await gradeSession(s);
+    } finally {
+      submitting = false;
+    }
   }
 }
 
@@ -1339,9 +1385,9 @@ async function viewHistory() {
       const sec = getSection(x.sectionId);
       return `<div class="hcard glass" data-id="${esc(x.id)}" style="--i:${Math.min(i, 8)}">
         <div class="mini-ring">${ring(p)}<b>${x.grade.score}/${x.grade.maxScore}</b></div>
-        <div class="info"><h4>${esc(x.prompt.title)}</h4>
+        <div class="info"><h4><a class="hlink" href="#/result/${esc(x.id)}">${esc(x.prompt.title)}</a></h4>
           <div><span class="badge">${esc(sec?.abbr || '')}</span><span>${esc(COURSES[x.courseId]?.short || '')}</span><span>·</span><span>${timeAgo(x.createdAt)}</span><span>·</span><span>${x.mode === 'guided' ? '🧭' : '🎯'}</span></div></div>
-        <button class="icon-btn del" data-del="${esc(x.id)}" title="Delete">🗑</button>
+        <button class="icon-btn del" data-del="${esc(x.id)}" title="Delete" aria-label="Delete this attempt">🗑</button>
       </div>`;
     }).join('') || '<p class="muted">No attempts match these filters.</p>';
     $$('.hcard').forEach((c) => (c.onclick = (e) => { if (!e.target.closest('[data-del]')) location.hash = `#/result/${c.dataset.id}`; }));
