@@ -6,13 +6,14 @@ import { config } from './config.js';
 import { recordEvent } from './events.js';
 import { sha } from './util.js';
 import { SEO_PAGES } from './seo.js';
+import { GUIDES, guideBody, guideForGrader } from './guides.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const BOT_RE = /bot|crawl|spider|slurp|preview|facebookexternalhit|curl|wget|python|headless|lighthouse|monitor/i;
 
 export const LEGAL_NOTE = 'FRQ Studio is an independent study tool. It is not affiliated with or endorsed by College Board. AP® and Advanced Placement® are trademarks registered by College Board, which does not endorse this site. AI scores are practice estimates, not official AP scores.';
 
-function layout({ title, description, canonicalPath, body, scripts = [], noindex = false }) {
+function layout({ title, description, canonicalPath, body, scripts = [], noindex = false, ogType = 'website' }) {
   const canonical = config.appUrl ? `<link rel="canonical" href="${esc(config.appUrl + canonicalPath)}">` : '';
   const year = new Date().getFullYear();
   return `<!doctype html>
@@ -26,7 +27,7 @@ ${canonical}
 ${noindex ? '<meta name="robots" content="noindex">' : ''}
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
-<meta property="og:type" content="website">
+<meta property="og:type" content="${ogType}">
 <meta property="og:site_name" content="FRQ Studio">
 ${config.appUrl ? `<meta property="og:url" content="${esc(config.appUrl + canonicalPath)}">` : ''}
 <meta name="twitter:card" content="summary">
@@ -56,6 +57,7 @@ ${body}
     </div>
     <nav class="s-foot-links" aria-label="Footer">
       <a href="/dbq-grader">DBQ grader</a><a href="/leq-grader">LEQ grader</a><a href="/saq-grader">SAQ grader</a>
+      <a href="/guides/ap-dbq-practice">DBQ guide</a><a href="/guides/ap-leq-practice">LEQ guide</a><a href="/guides/ap-saq-practice">SAQ guide</a>
       <a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund">Refunds</a>
     </nav>
   </div>
@@ -87,6 +89,7 @@ function seoBody(p) {
     <a class="s-btn" href="/app#/practice/${esc(p.sectionId)}" data-app-link>${esc(p.cta)}</a>
     <p class="s-fine">Scores are practice estimates from AI, not official AP scores. Use it to practice and study, not to do graded assignments for you.</p>
   </div>
+  ${guideForGrader(p.slug) ? `<p class="s-guide-related">Want the full walkthrough? Read the <a href="/guides/${esc(guideForGrader(p.slug).slug)}">${esc(p.abbr)} practice guide</a>.</p>` : ''}
 </section>`;
 }
 
@@ -125,6 +128,11 @@ export function mountPages(app, { db, root, jwtSecret }) {
   for (const p of SEO_PAGES) {
     const html = layout({ title: p.title, description: p.description, canonicalPath: `/${p.slug}`, body: seoBody(p), scripts: ['/js/landing.js'] });
     app.get(`/${p.slug}`, (req, res) => { trackView(req, 'seo_view', `/${p.slug}`); sendHtml(res, html); });
+  }
+
+  for (const g of GUIDES) {
+    const html = layout({ title: g.title, description: g.description, canonicalPath: `/guides/${g.slug}`, body: guideBody(g), scripts: ['/js/landing.js'], ogType: 'article' });
+    app.get(`/guides/${g.slug}`, (req, res) => { trackView(req, 'seo_view', `/guides/${g.slug}`); sendHtml(res, html); });
   }
 
   // Effective date of the legal pages: LEGAL_EFFECTIVE_DATE, or the first day this server ran against this
@@ -179,7 +187,7 @@ export function mountPages(app, { db, root, jwtSecret }) {
   app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nDisallow: /api/\nDisallow: /admin\nDisallow: /app\n${config.appUrl ? `Sitemap: ${config.appUrl}/sitemap.xml\n` : ''}`));
   app.get('/sitemap.xml', (req, res) => {
     const base = config.appUrl || `${req.protocol}://${req.get('host')}`;
-    const urls = ['/', ...SEO_PAGES.map((p) => `/${p.slug}`), '/terms', '/privacy', '/refund'];
+    const urls = ['/', ...SEO_PAGES.map((p) => `/${p.slug}`), ...GUIDES.map((g) => `/guides/${g.slug}`), '/terms', '/privacy', '/refund'];
     res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${esc(base + u)}</loc></url>`).join('')}</urlset>`);
   });
 }

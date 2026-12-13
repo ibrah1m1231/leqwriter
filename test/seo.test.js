@@ -7,7 +7,8 @@ let s;
 before(async () => { s = await startServer(); });
 after(async () => { await s.close(); });
 
-const PAGES = ['/', '/dbq-grader', '/leq-grader', '/saq-grader', '/terms', '/privacy', '/refund'];
+const GUIDE_PAGES = ['/guides/ap-dbq-practice', '/guides/ap-leq-practice', '/guides/ap-saq-practice'];
+const PAGES = ['/', '/dbq-grader', '/leq-grader', '/saq-grader', ...GUIDE_PAGES, '/terms', '/privacy', '/refund'];
 const attr = (html, re) => (html.match(re) || [])[1];
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
@@ -56,3 +57,37 @@ test('sitemap lists every public page and robots keeps the app, admin and API ou
   const rb = (await s.req('GET', '/robots.txt')).text;
   for (const d of ['/api/', '/admin', '/app']) assert.ok(rb.includes(`Disallow: ${d}`), `robots disallows ${d}`);
 });
+
+test('guides: titles and descriptions as drafted, practice-estimate and not-affiliated notes, exact pricing facts, cross-links', async () => {
+  const { GUIDES } = await import('../server/guides.js');
+  assert.equal(GUIDES.length, 3);
+  const expires = config.passExpiresAt.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/Los_Angeles' });
+  for (const g of GUIDES) {
+    const r = await s.req('GET', `/guides/${g.slug}`);
+    assert.equal(r.status, 200, g.slug);
+    assert.ok(r.text.includes(`<title>${g.title}</title>`), `${g.slug} title`);
+    assert.ok(g.title.length <= 65 && g.description.length <= 160, `${g.slug} lengths`);
+    assert.match(r.text, /<meta property="og:type" content="article">/);
+    const t = text(r.text);
+    assert.match(t, /not an official AP score/, `${g.slug}: practice-estimate note`);
+    assert.match(t, /isn’t affiliated with College Board/, `${g.slug}: not-affiliated note in the body`);
+    assert.ok(t.includes(`${config.freeGradings} free gradings`), `${g.slug}: free gradings`);
+    assert.ok(t.includes(`up to ${config.passDailyCap} gradings a day through ${expires}`), `${g.slug}: cap and season end`);
+    assert.ok(t.includes('For ages 13+; if you’re under 18, a parent or guardian must make or approve the purchase.'), `${g.slug}: age rule`);
+    assert.ok(r.text.includes(`href="/${g.grader}"`), `${g.slug}: links to its grader`);
+    for (const o of GUIDES.filter((x) => x !== g)) assert.ok(r.text.includes(`href="/guides/${o.slug}"`), `${g.slug}: links to ${o.slug}`);
+    assert.ok(!/application\/ld\+json|aggregateRating|reviewCount|ratingValue/i.test(r.text), `${g.slug}: no rating/review markup`);
+    assert.ok(!/testimonial|students (use|love|trust)|\d[\d,]* (students|users|essays graded)/i.test(t), `${g.slug}: no testimonials or stats`);
+  }
+  assert.equal((await s.req('GET', '/guides/not-a-guide')).status, 404);
+});
+
+test('each grader page links to its guide, and the footer links to all three guides', async () => {
+  for (const [grader, guide] of [['/dbq-grader', 'ap-dbq-practice'], ['/leq-grader', 'ap-leq-practice'], ['/saq-grader', 'ap-saq-practice']]) {
+    const html = (await s.req('GET', grader)).text;
+    assert.equal((html.match(new RegExp(`href="/guides/${guide}"`, 'g')) || []).length, 2, `${grader}: in-page link + footer link`);
+  }
+  const home = (await s.req('GET', '/')).text;
+  for (const g of GUIDE_PAGES) assert.ok(home.includes(`href="${g}"`), `footer links ${g}`);
+});
+

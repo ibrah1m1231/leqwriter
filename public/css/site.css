@@ -207,3 +207,7 @@ del { color: #fca5a5; text-decoration-color: rgba(248,113,113,.8); }
   *, *::before, *::after { transition: none !important; animation: none !important; }
   .js [data-demo] .d-row, .js .rv, .js [data-demo] .d-pips i.on { opacity: 1 !important; transform: none !important; }
 }
+/* Practice guides (/guides/*) */
+.s-guide ul, .s-guide ol { padding-left: 22px; margin: 8px 0 14px; }
+.s-guide-note { border-left: 3px solid var(--violet); padding: 8px 12px; background: var(--card); border-radius: 8px; }
+.s-guide-related { margin-top: 22px; color: var(--muted); font-size: 14.5px; }
