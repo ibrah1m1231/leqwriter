@@ -9,7 +9,10 @@ export const config = {
 
   // ---- Plans ----
   freeGradings: num(env.FREE_GRADINGS, 3), // total per account (not per day)
-  passDailyCap: num(env.PASS_DAILY_CAP, 10), // fair-use cap for Season Pass holders
+  // Season Pass fair-use caps (owner decision 2026-12-13). All three apply; only successful (or in-progress) gradings count.
+  passDailyCap: num(env.PASS_DAILY_CAP, 10), // per calendar day, resetting at midnight in DAILY_RESET_TZ
+  passWeeklyCap: num(env.PASS_WEEKLY_CAP, 40), // per rolling 7 days (not a calendar week)
+  passSeasonCap: num(env.PASS_SEASON_CAP, 250), // per Pass, from purchase until the Pass ends (May 31, 2027)
   passPriceCents: num(env.PASS_PRICE_CENTS, 2499), // display only — Polar holds the real price
   passName: env.PASS_NAME || 'Exam Season Pass',
   passExpiresAt: new Date(env.PASS_EXPIRES_AT || '2027-06-01T06:59:59Z'), // = end of May 31, 2027, US Pacific

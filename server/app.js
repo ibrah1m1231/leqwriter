@@ -247,7 +247,7 @@ export function createApp({ db, jwtSecret, limits = {} }) {
   app.get('/api/config', (_req, res) => res.json({
     ai: { mode: aiStatus().mode },
     auth: { passwordReset: emailInfo().enabled, supportEmail: config.supportEmail || null },
-    plans: { freeGradings: config.freeGradings, passDailyCap: config.passDailyCap, referralBonus: config.referralBonus, refundDays: config.refundDays, refundMaxGradings: config.refundMaxGradings },
+    plans: { freeGradings: config.freeGradings, passDailyCap: config.passDailyCap, passWeeklyCap: config.passWeeklyCap, passSeasonCap: config.passSeasonCap, referralBonus: config.referralBonus, refundDays: config.refundDays, refundMaxGradings: config.refundMaxGradings },
     billing: paymentsInfo(),
   }));
 

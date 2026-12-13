@@ -8,19 +8,39 @@ const DAY_START = `(date_trunc('day', now() AT TIME ZONE $2) AT TIME ZONE $2)`;
 
 export const isPassActive = (u) => u?.plan === 'pass' && u.plan_expires_at && new Date(u.plan_expires_at) > new Date();
 
+// Which gradings count (pending = in progress, so parallel requests can't overspend; failed never counts):
+//   free tier: source 'free'.  Day + week caps: source 'pass' only.  Season cap: 'pass' + 'bonus' made since
+//   the Pass started, so bonus gradings can go past a day/week cap but never past the season cap.
+// An admin "reset usage" (users.usage_reset_at) clears every counter, which is how support lifts a cap.
+const COUNTED = `l.user_id = $1 AND l.kind = 'grade' AND l.status IN ('pending', 'ok')
+       AND l.created_at > COALESCE(u.usage_reset_at, '-infinity'::timestamptz)`;
+
 async function counts(q, userId) {
   const { rows } = await q.query(
     `SELECT
        COUNT(*) FILTER (WHERE l.source = 'free') ::int AS free_used,
-       COUNT(*) FILTER (WHERE l.source = 'pass' AND l.created_at >= ${DAY_START}) ::int AS pass_today
+       COUNT(*) FILTER (WHERE l.source = 'pass' AND l.created_at >= ${DAY_START}) ::int AS pass_today,
+       COUNT(*) FILTER (WHERE l.source = 'pass' AND l.created_at > now() - interval '7 days') ::int AS pass_week,
+       COUNT(*) FILTER (WHERE l.source IN ('pass', 'bonus') AND l.created_at >= COALESCE(u.pass_started_at, '-infinity'::timestamptz)) ::int AS season_used
      FROM usage_ledger l JOIN users u ON u.id = l.user_id
-     WHERE l.user_id = $1 AND l.kind = 'grade' AND l.status IN ('pending', 'ok')
-       AND l.created_at > COALESCE(u.usage_reset_at, '-infinity'::timestamptz)`,
+     WHERE ${COUNTED}`,
     [userId, config.dailyResetTz],
   );
   const { rows: r2 } = await q.query(`SELECT ${DAY_START.replaceAll('$2', '$1')} + interval '1 day' AS resets_at`, [config.dailyResetTz]);
-  return { freeUsed: rows[0].free_used, passToday: rows[0].pass_today, resetsAt: r2[0].resets_at };
+  const c = { freeUsed: rows[0].free_used, passToday: rows[0].pass_today, passWeek: rows[0].pass_week, seasonUsed: rows[0].season_used, resetsAt: r2[0].resets_at, weekFreesAt: null };
+  // Rolling week: at the cap, the next slot opens 7 days after the grading that has to age out first.
+  if (c.passWeek >= config.passWeeklyCap) {
+    const { rows: r3 } = await q.query(
+      `SELECT l.created_at + interval '7 days' AS frees_at FROM usage_ledger l JOIN users u ON u.id = l.user_id
+        WHERE ${COUNTED} AND l.source = 'pass' AND l.created_at > now() - interval '7 days'
+        ORDER BY l.created_at ASC OFFSET $2 LIMIT 1`,
+      [userId, c.passWeek - config.passWeeklyCap]);
+    c.weekFreesAt = r3[0]?.frees_at ?? null;
+  }
+  return c;
 }
+
+const iso = (d) => (d ? new Date(d).toISOString() : null);
 
 /** Snapshot of what a user can do right now. `user` is a users row (snake_case). */
 export async function getUsage(q, user) {
@@ -29,8 +49,22 @@ export async function getUsage(q, user) {
   const bonus = Math.max(0, user.bonus_credits || 0);
   const freeLeft = Math.max(0, config.freeGradings - c.freeUsed);
   const leftToday = Math.max(0, config.passDailyCap - c.passToday);
+  const leftThisWeek = Math.max(0, config.passWeeklyCap - c.passWeek);
+  const seasonLeft = Math.max(0, config.passSeasonCap - c.seasonUsed);
+  const passLeftNow = Math.min(leftToday, leftThisWeek, seasonLeft); // gradings the Pass itself covers right now
   let reason = null;
-  if (pass) { if (!leftToday && !bonus) reason = 'daily_cap'; } else if (!freeLeft && !bonus) reason = 'free_limit';
+  let availableAt = null; // when a blocked user can grade again (null = not blocked, or not until support helps)
+  if (pass) {
+    if (!seasonLeft) reason = 'season_cap';
+    else if (!passLeftNow && !bonus) {
+      // Report the cap that lasts longest, so "you can grade again at …" is true.
+      const ends = [];
+      if (!leftToday) ends.push(['daily_cap', new Date(c.resetsAt)]);
+      if (!leftThisWeek && c.weekFreesAt) ends.push(['weekly_cap', new Date(c.weekFreesAt)]);
+      ends.sort((a, b) => b[1] - a[1]);
+      [reason, availableAt] = ends[0] || ['weekly_cap', null];
+    }
+  } else if (!freeLeft && !bonus) reason = 'free_limit';
   return {
     plan: pass ? 'pass' : 'free',
     planName: pass ? config.passName : 'Free',
@@ -41,20 +75,43 @@ export async function getUsage(q, user) {
     dailyCap: config.passDailyCap,
     usedToday: c.passToday,
     leftToday: pass ? leftToday : 0,
+    weeklyCap: config.passWeeklyCap,
+    usedThisWeek: c.passWeek,
+    leftThisWeek: pass ? leftThisWeek : 0,
+    weekFreesAt: pass ? iso(c.weekFreesAt) : null,
+    seasonCap: config.passSeasonCap,
+    seasonUsed: pass ? c.seasonUsed : 0,
+    seasonLeft: pass ? seasonLeft : 0,
     bonusCredits: bonus,
-    gradingsLeft: pass ? leftToday + bonus : freeLeft + bonus,
+    // Bonus gradings top up a day/week cap but never go past the season cap.
+    gradingsLeft: pass ? Math.min(seasonLeft, passLeftNow + bonus) : freeLeft + bonus,
     canGrade: !reason,
     reason,
+    availableAt: iso(availableAt),
     resetsAt: c.resetsAt,
   };
 }
 
+const whenText = (d) => new Date(d).toLocaleString('en-US', { timeZone: config.dailyResetTz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+
+/** The message a user sees when a cap stops a grading. Exported for tests. Nothing was used up in any case. */
+export function limitMessage(reason, usage = {}) {
+  switch (reason) {
+    case 'daily_cap':
+      return `You've used today's ${config.passDailyCap} gradings. You can grade again ${usage.availableAt ? `on ${whenText(usage.availableAt)}` : 'tomorrow'} (the daily limit resets at midnight). Your draft is safe, and this didn't use up a grading.`;
+    case 'weekly_cap':
+      return `You've used ${config.passWeeklyCap} gradings in the last 7 days. The weekly limit is rolling, so each grading frees up 7 days after you made it. You can grade again ${usage.availableAt ? `on ${whenText(usage.availableAt)}` : 'within 7 days'}. This didn't use up a grading.`;
+    case 'season_cap':
+      return `You've used all ${config.passSeasonCap} gradings included with your ${config.passName}. That's the fair-use limit that keeps the Pass affordable for everyone. If you need more before your exam, email ${config.supportEmail} and we'll help. This didn't use up a grading.`;
+    default:
+      return `You've used your ${config.freeGradings} free gradings. Get the ${config.passName} to keep going.`;
+  }
+}
+
 export class LimitError extends Error {
   constructor(reason, usage) {
-    super(reason === 'daily_cap'
-      ? `You've used all ${config.passDailyCap} gradings for today. Your limit resets tomorrow.`
-      : `You've used your ${config.freeGradings} free gradings. Get the ${config.passName} to keep going.`);
-    this.status = reason === 'daily_cap' ? 429 : 402;
+    super(limitMessage(reason, usage));
+    this.status = reason === 'free_limit' ? 402 : 429;
     this.code = reason;
     this.usage = usage;
   }
@@ -100,7 +157,10 @@ export async function reserveGrading(db, userId, meta = {}) {
     const usage = await getUsage(q, user);
     if (!usage.canGrade) throw new LimitError(usage.reason, usage);
     const pass = usage.plan === 'pass';
-    const source = pass ? (usage.leftToday > 0 ? 'pass' : 'bonus') : (usage.freeLeft > 0 ? 'free' : 'bonus');
+    // Pass holders use their Pass first; a bonus credit only covers a grading when the day or week cap is used up
+    // (and the season cap still has room: getUsage already refused otherwise).
+    const passCovers = Math.min(usage.leftToday, usage.leftThisWeek, usage.seasonLeft) > 0;
+    const source = pass ? (passCovers ? 'pass' : 'bonus') : (usage.freeLeft > 0 ? 'free' : 'bonus');
     if (source === 'bonus') await q.query('UPDATE users SET bonus_credits = bonus_credits - 1 WHERE id = $1 AND bonus_credits > 0', [userId]);
     const id = crypto.randomUUID();
     await q.query(

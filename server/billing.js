@@ -18,7 +18,11 @@ async function findUser(q, { userId, email }) {
 
 async function upgrade(q, userId, { provider, customerId = null }) {
   await q.query(
+    // A new Pass starts a new season-cap window; re-activating a Pass that is still active (a repeat webhook,
+    // an admin re-grant) keeps the existing window, so it can't be used to reset the season cap.
     `UPDATE users SET plan = 'pass', plan_expires_at = $2, payment_provider = COALESCE($3, payment_provider),
+       pass_started_at = CASE WHEN plan = 'pass' AND plan_expires_at > now() AND pass_started_at IS NOT NULL
+                              THEN pass_started_at ELSE now() END,
        payment_customer_id = COALESCE($4, payment_customer_id) WHERE id = $1`,
     [userId, config.passExpiresAt, provider, customerId],
   );

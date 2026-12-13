@@ -30,6 +30,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_code TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by UUID REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_rewarded_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS usage_reset_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS pass_started_at TIMESTAMPTZ; -- start of the season-cap window
 ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
@@ -176,6 +177,10 @@ export async function migrate(db, { log = () => {} } = {}) {
   await db.query(`UPDATE usage_ledger SET status = 'failed', error = 'interrupted', completed_at = now()
     WHERE status = 'pending' AND created_at < now() - interval '15 minutes'`);
   await db.query("DELETE FROM password_resets WHERE expires_at < now() - interval '1 day'");
-  await db.query(`INSERT INTO app_meta (key, value) VALUES ('schema_version', '4')
+  // Passes granted before pass_started_at existed: start their season window at their first Pass grading (or now).
+  await db.query(`UPDATE users u SET pass_started_at = COALESCE(
+      (SELECT MIN(l.created_at) FROM usage_ledger l WHERE l.user_id = u.id AND l.kind = 'grade' AND l.source = 'pass'), now())
+    WHERE u.plan = 'pass' AND u.pass_started_at IS NULL`);
+  await db.query(`INSERT INTO app_meta (key, value) VALUES ('schema_version', '5')
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
 }
