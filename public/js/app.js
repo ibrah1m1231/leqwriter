@@ -150,7 +150,7 @@ function logout(expired = false) {
   if (!expired) route();
 }
 
-async function afterLogin(data, { isNew = false } = {}) {
+async function afterLogin(data, { isNew = false, message = '' } = {}) {
   state.auth = { token: data.token, user: data.user };
   storage.set(KEYS.auth, state.auth);
   storage.set(KEYS.welcomed, true);
@@ -166,7 +166,7 @@ async function afterLogin(data, { isNew = false } = {}) {
     } catch (e) { toast(`Couldn't sync guest history: ${e.message}`, 'error'); }
   }
   const left = state.me?.usage?.gradingsLeft;
-  toast(isNew ? `Welcome, ${data.user.name.split(' ')[0]}! You have ${left ?? 3} free gradings.` : `Welcome back, ${data.user.name.split(' ')[0]}!`);
+  toast(message || (isNew ? `Welcome, ${data.user.name.split(' ')[0]}! You have ${left ?? 3} free gradings.` : `Welcome back, ${data.user.name.split(' ')[0]}!`));
   const after = state.afterAuth;
   state.afterAuth = null;
   if (after) after(); else route();
@@ -329,8 +329,7 @@ function viewReset(params) {
     try {
       const data = await api('/api/auth/reset', { method: 'POST', body: { token, password: p1 } });
       state.afterAuth = () => { location.hash = '#/account'; };
-      await afterLogin(data);
-      toast('Password updated. You\'re logged in.');
+      await afterLogin(data, { message: 'Password updated. You\'re logged in.' });
     } catch (ex) {
       err.innerHTML = `${esc(ex.message)}${ex.code === 'reset_invalid' ? ' <a href="#" id="rAgain">Send a new link</a>' : ''}`;
       $('#rAgain')?.addEventListener('click', (ev) => { ev.preventDefault(); openForgot(); });
