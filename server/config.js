@@ -18,6 +18,9 @@ export const config = {
 
   // ---- Referrals ----
   referralBonus: num(env.REFERRAL_BONUS, 3), // bonus gradings for each side
+  // Refund policy (owner decision 2026-12-13). Shown on /refund, /terms, the landing page and the paywall.
+  refundDays: 14,
+  refundMaxGradings: 10,
   referralMaxRewards: num(env.REFERRAL_MAX_REWARDS, 10), // max rewarded referrals per referrer (anti-farming)
 
   // ---- AI cost estimates (USD per million tokens) ----

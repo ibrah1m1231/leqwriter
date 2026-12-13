@@ -111,6 +111,7 @@ export function mountPages(app, { db, root, jwtSecret }) {
     body: read('landing.html').replaceAll('{{FREE}}', String(config.freeGradings)).replaceAll('{{CAP}}', String(config.passDailyCap))
       .replaceAll('{{PRICE}}', (config.passPriceCents / 100).toFixed(2)).replaceAll('{{PASS}}', esc(config.passName))
       .replaceAll('{{BONUS}}', String(config.referralBonus))
+      .replaceAll('{{REFUND_DAYS}}', String(config.refundDays)).replaceAll('{{REFUND_MAX}}', String(config.refundMaxGradings))
       .replaceAll('{{EXPIRES}}', config.passExpiresAt.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/Los_Angeles' })),
     scripts: ['/js/landing.js'],
   });
@@ -149,6 +150,7 @@ export function mountPages(app, { db, root, jwtSecret }) {
         .replaceAll('{{FREE}}', String(config.freeGradings)).replaceAll('{{CAP}}', String(config.passDailyCap))
         .replaceAll('{{PRICE}}', (config.passPriceCents / 100).toFixed(2)).replaceAll('{{PASS}}', esc(config.passName))
         .replaceAll('{{SUPPORT_LINK}}', supportLink)
+        .replaceAll('{{REFUND_DAYS}}', String(config.refundDays)).replaceAll('{{REFUND_MAX}}', String(config.refundMaxGradings))
         .replaceAll('{{EFFECTIVE_DATE}}', esc(effectiveDate || 'the date this page was published'))}</article>`,
     });
     app.get(`/${slug}`, async (_req, res) => {

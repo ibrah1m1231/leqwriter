@@ -220,7 +220,7 @@ function openAuth(mode = 'login', { welcome = false, reason = '', then = null } 
         <button class="btn btn-primary btn-lg" type="submit">${isReg ? 'Create account' : 'Log in'}</button>
       </form>
       ${!isReg ? '<p class="alt" style="font-size:13px;margin-top:10px"><a href="#" id="forgotLink">Forgot your password?</a></p>' : ''}
-      ${isReg ? '<p class="alt" style="font-size:12px">By signing up you agree to the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</p>' : ''}
+      ${isReg ? '<p class="alt" style="font-size:12px">By signing up you confirm you\'re 13 or older (under 18: with a parent\'s or guardian\'s permission) and agree to the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</p>' : ''}
       <div class="divider">or</div>
       <button class="btn btn-ghost" data-close>Just browse for now</button>`;
   };
@@ -1174,7 +1174,7 @@ function openPaywall({ reason = 'free_limit', usage = null, draft = false } = {}
     ${b.available ? '<button class="btn btn-primary btn-lg" id="pwBuy" style="width:100%;margin-top:16px">Get the Season Pass</button>'
       : `<p class="muted" style="margin-top:16px">${b.seasonOver ? 'The Season Pass for this exam season has ended.' : 'Checkout isn\'t open yet. Check back soon!'}</p>`}
     <p class="alt" style="font-size:12.5px">Or invite friends: you both get +${plans.referralBonus ?? 3} gradings when they finish their first one. <a href="#/account" data-close>Get your link</a></p>
-    <p class="alt" style="font-size:11.5px">Payments by Polar (taxes calculated at checkout). <a href="/refund" target="_blank">Refund policy</a>. Scores are practice estimates, not official AP scores.</p>`);
+    <p class="alt" style="font-size:11.5px">Full refund within ${plans.refundDays ?? 14} days if you've used ${plans.refundMaxGradings ?? 10} or fewer gradings (<a href="/refund" target="_blank">refund policy</a>). Under 18? A parent or guardian must make or approve this purchase. Payments by Polar (taxes calculated at checkout). Scores are practice estimates, not official AP scores.</p>`);
   $('#pwBuy', m.el)?.addEventListener('click', (e) => startCheckout(e.currentTarget));
 }
 
@@ -1239,7 +1239,7 @@ async function viewAccount(params) {
     </div>
     ${payments.length ? `<section class="card glass" style="margin-top:18px"><h3>🧾 Purchases</h3>
       ${payments.map((p) => `<div class="summary-row"><span>${esc(fmtDate(p.createdAt))} · ${esc(p.provider === 'manual' ? 'Pass (granted)' : 'Season Pass')}</span><span>${p.amountCents ? money(p.amountCents) : '—'} · ${esc(p.status.replace('_', ' '))}</span></div>`).join('')}
-      <p class="muted" style="font-size:12.5px;margin-top:10px">Receipts come from Polar by email. Need a refund? See the <a href="/refund" target="_blank" style="color:var(--violet)">refund policy</a>.</p></section>` : ''}
+      <p class="muted" style="font-size:12.5px;margin-top:10px">Receipts come from Polar by email. Need a refund? Full refund within ${state.config?.plans?.refundDays ?? 14} days of purchase if you've used ${state.config?.plans?.refundMaxGradings ?? 10} or fewer gradings since buying: see the <a href="/refund" target="_blank" style="color:var(--violet)">refund policy</a>.</p></section>` : ''}
     <details class="collapse glass"><summary>⚠️ Delete my account</summary><div class="inner">
       <p class="muted">This permanently deletes your account, every essay and score, and your usage history. It can't be undone. A Season Pass isn't refunded automatically.</p>
       <div class="copy-row"><input class="input" id="delPass" type="password" autocomplete="current-password" placeholder="Your password"><button class="btn btn-danger" id="delBtn">Delete everything</button></div>

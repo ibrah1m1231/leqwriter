@@ -1,5 +1,4 @@
 <h1>Privacy Policy</h1>
-<p class="s-review"><b>Draft for the owner to review.</b> This is a plain-language placeholder, not legal advice. Students under 18 (and possibly under 13) may use this site, so review it carefully, including for COPPA, FERPA and state student-privacy laws if you work with schools.</p>
 <p><i>Effective date: {{EFFECTIVE_DATE}}</i></p>
 
 <h2>What we collect</h2>
@@ -23,7 +22,12 @@
 <h2>Who can see your data</h2>
 <ul>
   <li><b>The operator of FRQ Studio</b> can access user accounts and submissions through a private admin dashboard. That includes your name, email, plan and payment status, usage and activity, and the essays you submit together with their prompts, scores and AI feedback. The operator uses this access <b>only for support, abuse prevention and debugging</b>. The dashboard never shows your password, and every time the operator views an account or a submission, it is logged.</li>
-  <li><b>AI provider:</b> your responses and prompts are sent to our AI provider (Anthropic) to be graded. Their data handling is described in their commercial terms; we do not allow them to train on your content where that option is available to us. [OWNER: confirm current Anthropic API data-retention terms.]</li>
+  <li><b>AI provider (Anthropic):</b> the essays and prompts you submit are sent to Anthropic's API to generate your grading and feedback. We send only the question and your answer, not your name, email address or password. Under Anthropic's terms for API customers:
+    <ul>
+      <li>Anthropic does not use this content to train its models (<a href="https://www.anthropic.com/legal/commercial-terms" rel="noopener" target="_blank">Commercial Terms</a>, <a href="https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training" rel="noopener" target="_blank">training policy</a>).</li>
+      <li>Anthropic automatically deletes API inputs and outputs within 30 days. It may keep them longer only where the law requires it, or to enforce its Usage Policy: content flagged as violating that policy can be kept for up to 2 years (<a href="https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data" rel="noopener" target="_blank">retention policy</a>).</li>
+    </ul>
+    Deleting an essay or your account in FRQ Studio removes it from our database; copies Anthropic received are deleted on its own schedule described above.</li>
   <li><b>Service providers:</b> our host (Render), database provider and payment provider (Polar) process data on our behalf.</li>
   <li>We may disclose information if required by law.</li>
 </ul>
@@ -43,7 +47,11 @@
 <p>We don't use advertising or third-party tracking cookies. The app stores your login token, drafts and preferences in your browser's local storage so it works offline-friendly and keeps you logged in.</p>
 
 <h2>Children</h2>
-<p>FRQ Studio is meant for high-school students. If you are under 13, please don't create an account. If you believe a child under 13 has given us personal information, contact us and we'll delete it. [OWNER: review.]</p>
+<ul>
+  <li><b>FRQ Studio is for users 13 and older.</b> Users under 13 may not create an account, and we don't knowingly collect personal information from children under 13. If we learn that an account belongs to someone under 13, we'll delete it and its data. If you believe a child under 13 has given us information, email {{SUPPORT_LINK}}.</li>
+  <li><b>Users under 18</b> may use FRQ Studio only with permission from a parent or guardian, and the {{PASS}} must be bought or approved by a parent or guardian.</li>
+  <li><b>Parents and guardians</b> can email {{SUPPORT_LINK}} to ask what data we hold about their student or to have it deleted.</li>
+</ul>
 
 <h2>Contact</h2>
 <p>Questions, support or data requests (including deletion): {{SUPPORT_LINK}}</p>
