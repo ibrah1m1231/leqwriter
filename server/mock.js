@@ -1,7 +1,10 @@
 // Demo responses used when no ANTHROPIC_API_KEY is configured (local development / UI testing).
 import { COURSES, getSection, resolveSpec } from '../public/js/data.js';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const FAST = process.env.MOCK_AI_FAST === 'on'; // tests: skip artificial delays
+const sleep = (ms) => (FAST ? Promise.resolve() : new Promise((r) => setTimeout(r, ms)));
+// Plausible token counts so the cost dashboard has something to show in mock mode (model 'mock').
+const fakeUsage = (inChars, outChars) => ({ input_tokens: Math.round(inChars / 4) + 1500, output_tokens: Math.round(outChars / 4) });
 
 export async function mockPrompt({ sectionId, courseId, unitId, topic }) {
   await sleep(900);
@@ -24,7 +27,7 @@ export async function mockPrompt({ sectionId, courseId, unitId, topic }) {
   const parts = ['saq', 'aaq', 'ebq', 'gov-concept', 'gov-quant', 'gov-scotus', 'hug', 'econ', 'science', 'math', 'csa'].includes(sectionId)
     ? [{ label: 'A', text: 'Identify one specific example related to the topic.' }, { label: 'B', text: 'Describe one effect of that example.' }, { label: 'C', text: 'Explain one reason why that effect occurred.' }]
     : [];
-  return {
+  const prompt = {
     sourceType: 'ai_generated',
     sourceLabel: 'Demo mode — set ANTHROPIC_API_KEY for real prompts',
     title: topic ? `Demo: ${topic}` : `Demo ${section.abbr}: ${unit.name}`,
@@ -36,9 +39,14 @@ export async function mockPrompt({ sectionId, courseId, unitId, topic }) {
     scoringGuidelines: 'Demo scoring guidelines.',
     guidedHints: ['Think about political, economic and social changes.', 'Pick two specific pieces of evidence you know well.', 'Consider what stayed the same for the complexity point.'],
   };
+  return { prompt, usage: fakeUsage(400, JSON.stringify(prompt).length), model: 'mock' };
 }
 
 export async function mockGrade({ sectionId, courseId, variantId, response }, onDelta) {
+  if (response.includes('MOCK_FAIL')) { // lets tests and local runs exercise the failure path
+    await sleep(50);
+    throw Object.assign(new Error('Mock AI failure (MOCK_FAIL in response).'), { status: 502, usage: fakeUsage(response.length, 200), model: 'mock' });
+  }
   const spec = resolveSpec(sectionId, courseId, variantId);
   const sentences = response.match(/[^.!?\n]+[.!?]?/g)?.map((s) => s.trim()).filter((s) => s.split(' ').length > 3) || [];
   const annotations = sentences.slice(0, 5).map((s, i) => ({
@@ -71,5 +79,5 @@ export async function mockGrade({ sectionId, courseId, variantId, response }, on
   grade.score = grade.rubric.reduce((a, r) => a + r.earned, 0);
   const json = JSON.stringify(grade);
   for (let i = 0; i < json.length; i += 60) { onDelta(json.slice(i, i + 60)); await sleep(12); }
-  return grade;
+  return { grade, usage: fakeUsage(response.length + 3000, json.length), model: 'mock' };
 }

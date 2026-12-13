@@ -9,7 +9,8 @@ const GRADE_EFFORT = process.env.AI_GRADE_EFFORT || 'medium';
 const USE_FALLBACKS = process.env.AI_FALLBACKS !== 'off';
 
 export const aiConfigured = Boolean(process.env.ANTHROPIC_API_KEY);
-// Without a key the AI runs in each visitor's browser via Pollinations, free with no key or login (see public/js/ai-browser.js).
+// All AI runs on the server so plan limits can be enforced and costs tracked.
+// MOCK_AI=on (without a key) gives zero-cost placeholder prompts/grades for local development and tests.
 export const mockMode = !aiConfigured && process.env.MOCK_AI === 'on';
 
 const client = aiConfigured ? new Anthropic() : null;
@@ -33,35 +34,36 @@ function requestParams({ system, user, schema, effort, maxTokens }) {
 }
 
 function extractJson(message) {
-  if (message.stop_reason === 'refusal') {
-    const err = new Error('The AI declined to process this request. Try rephrasing your topic or response.');
-    err.status = 422;
-    throw err;
-  }
-  if (message.stop_reason === 'max_tokens') {
-    const err = new Error('The AI response was cut off. Please try again.');
-    err.status = 502;
-    throw err;
-  }
+  const fail = (msg, status) => Object.assign(new Error(msg), { status, usage: message.usage, model: message.model });
+  if (message.stop_reason === 'refusal') throw fail('The AI declined to process this request. Try rephrasing your topic or response.', 422);
+  if (message.stop_reason === 'max_tokens') throw fail('The AI response was cut off. Please try again.', 502);
   const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  return JSON.parse(text);
+  try { return JSON.parse(text); } catch (e) { e.usage = message.usage; e.model = message.model; throw e; }
 }
 
+function notConfigured() {
+  return Object.assign(new Error('AI grading is not configured on this server yet.'), { status: 503 });
+}
+
+/** Resolves { prompt, usage, model }. usage = Anthropic usage object (input_tokens, output_tokens, cache_*). */
 export async function generatePrompt(opts) {
   if (mockMode) return mockPrompt(opts);
+  if (!client) throw notConfigured();
   const { system, user } = buildGenerateMessages(opts);
   const stream = client.beta.messages.stream(
     requestParams({ system, user, schema: PROMPT_SCHEMA, effort: GEN_EFFORT, maxTokens: 32000 }),
   );
   const message = await stream.finalMessage();
-  return normalizePrompt(extractJson(message), resolveSpec(opts.sectionId, opts.courseId, opts.variantId).points);
+  const prompt = normalizePrompt(extractJson(message), resolveSpec(opts.sectionId, opts.courseId, opts.variantId).points);
+  return { prompt, usage: message.usage, model: message.model || MODEL };
 }
 
 /**
- * Streams grading. Calls onDelta(textChunk) as JSON text is produced, resolves with the parsed grade.
+ * Streams grading. Calls onDelta(textChunk) as JSON text is produced, resolves with { grade, usage, model }.
  */
 export async function gradeResponse(opts, onDelta, signal) {
   if (mockMode) return mockGrade(opts, onDelta);
+  if (!client) throw notConfigured();
   const { system, user } = buildGradeMessages(opts);
   const stream = client.beta.messages.stream(
     requestParams({ system, user, schema: GRADE_SCHEMA, effort: GRADE_EFFORT, maxTokens: 48000 }),
@@ -69,7 +71,9 @@ export async function gradeResponse(opts, onDelta, signal) {
   );
   stream.on('text', (t) => onDelta(t));
   const message = await stream.finalMessage();
-  return normalizeGrade(extractJson(message));
+  let grade;
+  try { grade = normalizeGrade(extractJson(message)); } catch (e) { e.usage ??= message.usage; e.model ??= message.model; throw e; }
+  return { grade, usage: message.usage, model: message.model || MODEL };
 }
 
 export function describeAiError(error) {
@@ -81,4 +85,4 @@ export function describeAiError(error) {
   return { status: error.status || 500, message: error.message || 'Unexpected error' };
 }
 
-export const aiInfo = { mode: aiConfigured ? 'server' : mockMode ? 'mock' : 'browser', model: aiConfigured ? MODEL : null, mock: mockMode, configured: aiConfigured };
+export const aiInfo = { mode: aiConfigured ? 'server' : mockMode ? 'mock' : 'off', model: aiConfigured ? MODEL : null, mock: mockMode, configured: aiConfigured };
