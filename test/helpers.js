@@ -68,7 +68,10 @@ export async function startServer() {
   }
 
   /** Runs one grading. Returns { status, done, error } where done is the final stream message. */
-  async function grade(token, { response = ESSAY } = {}) {
+  // Each call gets a slightly different essay by default, so tests that grade several times aren't
+  // (correctly) stopped by the duplicate-submission check. Pass `response` to control the text exactly.
+  let essays = 0;
+  async function grade(token, { response = `${ESSAY} Practice essay number ${++essays}.` } = {}) {
     const prompt = { title: 'Test prompt', prompt: 'Evaluate the extent to which the Market Revolution changed the U.S. economy, 1800-1848.' };
     const r = await req('POST', '/api/grade', { token, body: { sectionId: 'leq', courseId: 'apush', unitId: 'any', prompt, response, mode: 'normal', timed: false } });
     if (r.status !== 200) return { status: r.status, json: r.json };

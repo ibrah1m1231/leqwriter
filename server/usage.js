@@ -64,11 +64,39 @@ export class LimitError extends Error {
  * Atomically checks the plan and reserves one grading (a 'pending' ledger row).
  * The user row is locked for the duration, so parallel requests can't overspend.
  */
+/** The same answer to the same question was already graded (or is being graded right now). Nothing is reserved. */
+export class DuplicateError extends Error {
+  constructor(kind, attemptId = null) {
+    super(kind === 'in_progress'
+      ? "We're already grading this exact answer. Wait for that result. This didn't use up another grading."
+      : "You already graded this exact answer, so here's that result. Change your answer to grade it again. This didn't use up a grading.");
+    this.status = 409;
+    this.code = kind === 'in_progress' ? 'duplicate_in_progress' : 'duplicate';
+    this.attemptId = attemptId;
+  }
+}
+
+// A crashed or abandoned grading leaves a 'pending' row; after this long it no longer blocks a resubmit.
+const PENDING_BLOCK_MINUTES = 10;
+
 export async function reserveGrading(db, userId, meta = {}) {
   return db.tx(async (q) => {
+    // Locking the user row serializes this user's reservations, so two simultaneous submits
+    // (double click, two tabs) can't both pass the duplicate check or both take the last grading.
     const { rows } = await q.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [userId]);
     const user = rows[0];
     if (!user || user.disabled_at) throw Object.assign(new Error('Account unavailable.'), { status: 403 });
+    if (meta.fingerprint) {
+      const { rows: prev } = await q.query(
+        `SELECT l.status, l.attempt_id FROM usage_ledger l
+          WHERE l.user_id = $1 AND l.kind = 'grade' AND l.fingerprint = $2
+            AND ((l.status = 'pending' AND l.created_at > now() - make_interval(mins => $3))
+              OR (l.status = 'ok' AND l.created_at > now() - make_interval(mins => $4)
+                  AND EXISTS (SELECT 1 FROM attempts a WHERE a.id = l.attempt_id AND a.user_id = l.user_id)))
+          ORDER BY l.created_at DESC LIMIT 1`,
+        [userId, meta.fingerprint, PENDING_BLOCK_MINUTES, meta.duplicateMinutes ?? 24 * 60]);
+      if (prev[0]) throw new DuplicateError(prev[0].status === 'pending' ? 'in_progress' : 'done', prev[0].attempt_id);
+    }
     const usage = await getUsage(q, user);
     if (!usage.canGrade) throw new LimitError(usage.reason, usage);
     const pass = usage.plan === 'pass';
@@ -76,9 +104,9 @@ export async function reserveGrading(db, userId, meta = {}) {
     if (source === 'bonus') await q.query('UPDATE users SET bonus_credits = bonus_credits - 1 WHERE id = $1 AND bonus_credits > 0', [userId]);
     const id = crypto.randomUUID();
     await q.query(
-      `INSERT INTO usage_ledger (id, user_id, kind, status, source, section_id, course_id, variant_id, mode, timed)
-       VALUES ($1, $2, 'grade', 'pending', $3, $4, $5, $6, $7, $8)`,
-      [id, userId, source, meta.sectionId || null, meta.courseId || null, meta.variantId || null, meta.mode || null, meta.timed ?? null],
+      `INSERT INTO usage_ledger (id, user_id, kind, status, source, section_id, course_id, variant_id, mode, timed, fingerprint)
+       VALUES ($1, $2, 'grade', 'pending', $3, $4, $5, $6, $7, $8, $9)`,
+      [id, userId, source, meta.sectionId || null, meta.courseId || null, meta.variantId || null, meta.mode || null, meta.timed ?? null, meta.fingerprint || null],
     );
     return { ledgerId: id, source };
   });

@@ -11,7 +11,8 @@ import { generatePrompt, gradeResponse, describeAiError, logAiError, logMissingK
 import { COURSES, getSection, getVariants, resolveSpec } from '../public/js/data.js';
 import { config } from './config.js';
 import { recordEvent, noteActivity, CLIENT_EVENT_TYPES } from './events.js';
-import { getUsage, reserveGrading, completeLedger, failLedger, checkGenerate, logGenerate, maybeRewardReferral, LimitError } from './usage.js';
+import { getUsage, reserveGrading, completeLedger, failLedger, checkGenerate, logGenerate, maybeRewardReferral, LimitError, DuplicateError } from './usage.js';
+import { checkResponse, submissionFingerprint, LIMITS as SUBMISSION_LIMITS } from './submission.js';
 import { startCheckout, handleWebhook, paymentsInfo } from './payments/index.js';
 import { newReferralCode } from './migrate.js';
 import { canonicalEmail, EMAIL_RE, sha, isUuid } from './util.js';
@@ -271,6 +272,10 @@ export function createApp({ db, jwtSecret, limits = {} }) {
       await recordEvent(db, { userId: req.user.id, type: 'paywall_shown', meta: { reason: e.code, path: req.path } });
       return res.status(e.status).json({ error: e.message, code: e.code, usage: e.usage, billing: paymentsInfo() });
     }
+    if (e instanceof DuplicateError) {
+      await recordEvent(db, { userId: req.user.id, type: 'grading_rejected', meta: { reason: e.code } });
+      return res.status(409).json({ error: e.message, code: e.code, attemptId: e.attemptId });
+    }
     return res.status(e.status || 500).json({ error: e.message, code: e.code });
   };
 
@@ -303,16 +308,23 @@ export function createApp({ db, jwtSecret, limits = {} }) {
     if (!prompt || typeof prompt !== 'object' || typeof prompt.prompt !== 'string' || JSON.stringify(prompt).length > 120_000) {
       return res.status(400).json({ error: 'Missing prompt.' });
     }
-    if (response.trim().split(/\s+/).length < 5) return res.status(400).json({ error: 'Write a bit more before submitting.' });
     if (response.length > 40000) {
       return res.status(400).json({ code: 'too_long', error: "Your response is over 40,000 characters. Shorten it a little and submit again. This didn't use up a grading." });
+    }
+    // Blank, too-short and obvious filler answers are rejected here: before a grading is reserved and
+    // before any AI call, so they cost nothing and use up nothing (server/submission.js).
+    const bad = checkResponse(response, getSection(sectionId));
+    if (bad) {
+      await recordEvent(db, { userId: req.user.id, type: 'grading_rejected', meta: { reason: bad.code, sectionId } });
+      return res.status(400).json({ code: bad.code, error: bad.error });
     }
     const timed = req.body.timed !== false;
     const gmode = mode === 'guided' ? 'guided' : 'normal';
 
     let reservation;
     try {
-      reservation = await reserveGrading(db, req.user.id, { sectionId, courseId, variantId, mode: gmode, timed });
+      const fingerprint = submissionFingerprint(req.user.id, { sectionId, courseId, variantId, prompt, response });
+      reservation = await reserveGrading(db, req.user.id, { sectionId, courseId, variantId, mode: gmode, timed, fingerprint, duplicateMinutes: SUBMISSION_LIMITS.duplicateMinutes });
     } catch (e) { return limitResponse(req, res, e); }
 
     res.writeHead(200, {

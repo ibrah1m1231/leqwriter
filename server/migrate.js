@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS usage_ledger (
 CREATE INDEX IF NOT EXISTS usage_user_idx ON usage_ledger(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS usage_kind_idx ON usage_ledger(kind, created_at);
 CREATE INDEX IF NOT EXISTS usage_attempt_idx ON usage_ledger(attempt_id);
+-- Hash of (user, question, normalized answer): blocks paying twice for the same answer (see server/submission.js)
+ALTER TABLE usage_ledger ADD COLUMN IF NOT EXISTS fingerprint TEXT;
+CREATE INDEX IF NOT EXISTS usage_fingerprint_idx ON usage_ledger(user_id, fingerprint);
 
 -- Activity / funnel events. Recorded server-side; source='client' marks the few the browser reports.
 CREATE TABLE IF NOT EXISTS events (
@@ -173,6 +176,6 @@ export async function migrate(db, { log = () => {} } = {}) {
   await db.query(`UPDATE usage_ledger SET status = 'failed', error = 'interrupted', completed_at = now()
     WHERE status = 'pending' AND created_at < now() - interval '15 minutes'`);
   await db.query("DELETE FROM password_resets WHERE expires_at < now() - interval '1 day'");
-  await db.query(`INSERT INTO app_meta (key, value) VALUES ('schema_version', '3')
+  await db.query(`INSERT INTO app_meta (key, value) VALUES ('schema_version', '4')
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
 }

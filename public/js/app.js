@@ -985,6 +985,13 @@ async function gradeSession(s) {
   } catch (e) {
     overlay.remove();
     if (e.code === 'free_limit' || e.code === 'daily_cap') openPaywall({ reason: e.code, usage: e.usage, draft: true });
+    else if (e.code === 'duplicate' && e.attemptId) {
+      // Same answer to the same question was already graded: show that result instead of paying again.
+      state.session = null;
+      saveSession();
+      toast(e.message, 'info', 7000);
+      location.hash = `#/result/${e.attemptId}`;
+    }
     else if (e.code === 'auth') openAuth('register', { reason: 'Log in or sign up to get your essay graded. Your draft is saved.' });
     else toast(e.message, 'error', 7000);
   } finally {
@@ -997,7 +1004,7 @@ async function streamServerGrade(body, onDelta) {
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));
     if (res.status === 401) { if (state.auth) logout(true); throw Object.assign(new Error('Please log in.'), { code: 'auth' }); }
-    throw Object.assign(new Error(j.error || `Grading failed (${res.status})`), { code: j.code, usage: j.usage });
+    throw Object.assign(new Error(j.error || `Grading failed (${res.status})`), { code: j.code, usage: j.usage, attemptId: j.attemptId });
   }
   const reader = res.body.getReader();
   const dec = new TextDecoder();
