@@ -13,8 +13,8 @@ Not affiliated with or endorsed by College Board. Scores are estimates.
 
 ```bash
 npm install
-MOCK_AI=on npm start          # fake AI, no key, no cost
-# or: ANTHROPIC_API_KEY=sk-... npm start
+MOCK_AI=on npm start          # placeholder AI, no key, no cost (local only)
+# or put ANTHROPIC_API_KEY=... in .env and run: npm start
 ```
 
 Open http://localhost:3000. With no `DATABASE_URL`, data goes to an embedded Postgres in `./data/pglite`, which needs no setup.
@@ -45,6 +45,16 @@ The scripts use the same database as the server: `DATABASE_URL` when it's set, o
 **Notes**
 - Render's free Postgres expires after a limited period. Before real customers arrive, either upgrade it to a paid instance or point `DATABASE_URL` at a free Neon or Supabase database.
 - Free web services sleep when idle, so the first request after a pause can take up to a minute.
+
+## AI grading
+
+All AI calls run on the server (`server/ai.js`) through the official Anthropic SDK. Browsers never talk to an AI provider and never see the key.
+- **Settings:** `ANTHROPIC_API_KEY` (required) and `ANTHROPIC_MODEL` (optional, default `claude-opus-5-5`). Prompts, rubric rules and output schemas are in `server/prompts.js` and aren't served to browsers.
+- **Output:** structured JSON output, then strict validation (`validateGrade`). A malformed or cut-off result is a retryable error, and the grading isn't counted.
+- **Timeouts and retries:** each request times out after `ANTHROPIC_TIMEOUT_MS` (180 s). The SDK's own retries are off. A request is retried once, and only after an HTTP 529 "overloaded" that arrived before any output, so nothing can be billed or counted twice.
+- **Errors:** users see "busy" or "temporarily unavailable". The real cause (status, error type, request id, hints like "out of credits") goes to the server log only.
+- **Missing key:** grading and prompt requests return 503 before any allowance is reserved, and the problem is logged. There is no fallback AI.
+- **Cost:** input, output and cache tokens, the model and the estimated cost of every call go to `usage_ledger`. Prices are set by `AI_PRICE_*` in `.env.example`.
 
 ## Password reset
 
