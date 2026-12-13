@@ -29,7 +29,7 @@ All settings are documented in [`.env.example`](.env.example). To use a `.env` f
 | `npm run migrate` | Runs the migration by hand. Safe to repeat. |
 | `npm run make-admin -- you@example.com` | Makes an existing account an admin. Add `--remove` to undo. |
 | `npm run grant-pass -- student@example.com [--amount 24.99]` | Grants the Season Pass by hand. Add `--revoke` to take it away. |
-| `npm run simulate-webhook -- paid --email student@example.com` | Sends a signed, Polar-shaped webhook to a running server (needs `POLAR_WEBHOOK_SECRET`). |
+| `npm run simulate-webhook -- paid --email student@example.com` | Sends a signed, Polar-shaped webhook to a server on localhost (needs `POLAR_WEBHOOK_SECRET`). Refuses any other host, and refuses when `NODE_ENV` or `POLAR_SERVER` is `production`. |
 
 The scripts use the same database as the server: `DATABASE_URL` when it's set, otherwise `./data/pglite`.
 - **Production:** run them from your own computer with `DATABASE_URL` set to the database's *External* URL from Render. Render Shell works too, but only on paid instances.
