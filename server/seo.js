@@ -1,0 +1,92 @@
+// SEO landing pages. To add one: copy an entry, give it a unique slug/title/description, and point
+// sectionId at a question type from public/js/data.js. It's added to the sitemap automatically.
+// Keep the copy useful and specific; no keyword stuffing.
+export const SEO_PAGES = [
+  {
+    slug: 'dbq-grader',
+    sectionId: 'dbq',
+    abbr: 'DBQ',
+    title: 'AP DBQ Grader — practice DBQs with rubric feedback | FRQ Studio',
+    description: 'Write a practice APUSH, AP World or AP Euro DBQ and see which of the 7 rubric points you earned, with line-by-line notes on thesis, contextualization, evidence and sourcing.',
+    eyebrow: 'APUSH · AP World · AP Euro',
+    h1: 'Practice DBQs and see which of the 7 points you earned',
+    lead: 'Get a document set, write against the real 60-minute clock, and get each rubric row back: thesis, contextualization, evidence, sourcing and complexity.',
+    cta: 'Write a practice DBQ free',
+    rubricIntro: 'The DBQ is scored out of 7 points across four rubric rows. Most students lose points in the same few places.',
+    rubric: [
+      ['Thesis / claim', '1 pt', 'A historically defensible claim that answers the prompt and sets up a line of reasoning.'],
+      ['Contextualization', '1 pt', 'Broader historical context before, during, or after the period, connected to the prompt.'],
+      ['Evidence from the documents', 'up to 3 pts', 'Describe content from at least 3 documents (1 pt), or use at least 4 to support an argument (2 pts), plus outside evidence (1 pt).'],
+      ['Analysis & reasoning', 'up to 2 pts', 'Explain how or why point of view, purpose, situation or audience matters for 2 documents (sourcing), and show complex understanding.'],
+    ],
+    pitfalls: [
+      'Summarizing a document instead of using it as evidence for a claim.',
+      'Sourcing that names the author without explaining why their perspective matters.',
+      'Contextualization that is one vague sentence, or isn\'t tied back to the prompt.',
+      'No outside evidence: everything comes from the documents.',
+    ],
+    helps: [
+      'Practice document sets in the AP format, generated on demand.',
+      'A point-by-point score with the reason you did or didn\'t earn each one.',
+      'Highlights on your own essay marking the thesis, evidence, analysis and weak spots.',
+      'An upgraded version of your essay with each change explained, so you can see what a 6 or 7 looks like.',
+    ],
+  },
+  {
+    slug: 'leq-grader',
+    sectionId: 'leq',
+    abbr: 'LEQ',
+    title: 'AP LEQ Grader — score your Long Essay on the 6-point rubric | FRQ Studio',
+    description: 'Practice APUSH, AP World and AP Euro Long Essay Questions. Get your essay scored on the 6-point LEQ rubric with feedback on thesis, contextualization, evidence and complexity.',
+    eyebrow: 'APUSH · AP World · AP Euro',
+    h1: 'Practice LEQs and see where you\'re losing the analysis points',
+    lead: 'Pick a period, get a comparison, causation or continuity-and-change prompt, and write it in 40 minutes. You get a 6-point score with notes on your own sentences.',
+    cta: 'Write a practice LEQ free',
+    rubricIntro: 'The LEQ is scored out of 6 points. The thesis and context points are the most reachable; the complexity point is the hardest.',
+    rubric: [
+      ['Thesis / claim', '1 pt', 'A defensible claim with a line of reasoning that responds to the prompt.'],
+      ['Contextualization', '1 pt', 'Relevant broader context connected to the topic of the prompt.'],
+      ['Evidence', 'up to 2 pts', 'Specific, relevant examples (1 pt), used to support an argument (2 pts).'],
+      ['Analysis & reasoning', 'up to 2 pts', 'Use historical reasoning (comparison, causation, CCOT) to frame the argument (1 pt), and show complex understanding (2 pts).'],
+    ],
+    pitfalls: [
+      'A thesis that restates the prompt without a clear line of reasoning.',
+      'Evidence listed as facts but never connected to the claim.',
+      'Ignoring the reasoning skill the prompt asks for.',
+      'Trying for complexity with a single "however" sentence at the end.',
+    ],
+    helps: [
+      'Prompts by period or topic, from past-exam style or original.',
+      'Guided mode with a structure template and sentence starters while you learn.',
+      'Each rubric row explained against your actual sentences.',
+      'An upgraded rewrite that keeps your words where they work.',
+    ],
+  },
+  {
+    slug: 'saq-grader',
+    sectionId: 'saq',
+    abbr: 'SAQ',
+    title: 'AP SAQ Grader — practice short answer questions with instant scoring | FRQ Studio',
+    description: 'Practice APUSH, AP World and AP Euro Short Answer Questions with or without a stimulus. Each part (a, b, c) is scored with a reason, so you know exactly what to fix.',
+    eyebrow: 'APUSH · AP World · AP Euro',
+    h1: 'Practice SAQs and get every part scored with a reason',
+    lead: 'Three parts, about 13 minutes, one point each. Practice with a secondary source, a primary source, or no stimulus, and see why each part did or didn\'t earn its point.',
+    cta: 'Try a practice SAQ free',
+    rubricIntro: 'Each SAQ has three parts worth 1 point each. Precision matters more than length.',
+    rubric: [
+      ['Part (a)', '1 pt', 'Usually identify or describe: one accurate, specific answer.'],
+      ['Part (b)', '1 pt', 'Usually describe or explain: go one step past naming the thing.'],
+      ['Part (c)', '1 pt', 'Usually explain, using specific historical evidence.'],
+    ],
+    pitfalls: [
+      'Writing a paragraph of context and never directly answering the task verb.',
+      'Using "describe" when the part asks you to "explain" (missing the how/why).',
+      'Evidence that\'s from the wrong time period or too general.',
+    ],
+    helps: [
+      'Fast practice: one SAQ fits in a study break.',
+      'Clear point-by-point scoring for parts a, b and c.',
+      'Tips on the task verbs (identify, describe, explain) applied to your answer.',
+    ],
+  },
+];
