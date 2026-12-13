@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { createDb } from './server/db.js';
 import { migrate } from './server/migrate.js';
 import { createApp } from './server/app.js';
-import { aiInfo } from './server/ai.js';
+import { aiStatus, logMissingKey } from './server/ai.js';
 import { activeProvider } from './server/payments/index.js';
 
 const PORT = process.env.PORT || 3000;
@@ -19,5 +19,7 @@ const app = createApp({ db, jwtSecret: JWT_SECRET });
 
 app.listen(PORT, () => {
   console.log(`FRQ Studio running on http://localhost:${PORT}`);
-  console.log(`AI: ${aiInfo.mode === 'server' ? `server (${aiInfo.model})` : aiInfo.mode === 'mock' ? 'mock (MOCK_AI=on)' : 'NOT CONFIGURED — set ANTHROPIC_API_KEY (or MOCK_AI=on for local testing)'} · db: ${db.kind} · payments: ${activeProvider()}`);
+  const ai = aiStatus();
+  console.log(`AI: ${ai.mode === 'server' ? `Anthropic (${ai.model})` : ai.mode === 'mock' ? 'mock (MOCK_AI=on)' : 'OFF: grading unavailable'} · db: ${db.kind} · payments: ${activeProvider()}`);
+  if (ai.mode === 'off') logMissingKey();
 });

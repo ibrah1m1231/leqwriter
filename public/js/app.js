@@ -421,7 +421,7 @@ function viewHome() {
       </div>
     </section>
     ${aiMode() === 'mock' ? '<div class="demo-banner">Demo mode (MOCK_AI=on): prompts and grades are placeholders.</div>' : ''}
-    ${aiMode() === 'off' ? '<div class="demo-banner">AI grading isn\'t configured on this server yet (set ANTHROPIC_API_KEY).</div>' : ''}
+    ${aiMode() === 'off' ? '<div class="demo-banner">Grading is temporarily unavailable. Please check back soon.</div>' : ''}
     ${!state.auth ? `<div class="guest-note glass" style="max-width:900px;margin:0 auto 22px"><span style="font-size:22px">✦</span><div class="grow">Create a free account to generate prompts and get <b>${state.config?.plans?.freeGradings ?? 3} free AI gradings</b>. No card needed.</div><button class="btn btn-primary btn-sm" id="homeSignup">Sign up free</button></div>` : ''}
     ${resume}
     <section id="types">

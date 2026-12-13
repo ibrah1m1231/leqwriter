@@ -7,7 +7,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { generatePrompt, gradeResponse, describeAiError, aiInfo } from './ai.js';
+import { generatePrompt, gradeResponse, describeAiError, logAiError, logMissingKey, aiStatus } from './ai.js';
 import { COURSES, getSection, getVariants, resolveSpec } from '../public/js/data.js';
 import { config } from './config.js';
 import { recordEvent, noteActivity, CLIENT_EVENT_TYPES } from './events.js';
@@ -244,7 +244,7 @@ export function createApp({ db, jwtSecret, limits = {} }) {
 
   // ---- config ----
   app.get('/api/config', (_req, res) => res.json({
-    ai: { mode: aiInfo.mode },
+    ai: { mode: aiStatus().mode },
     auth: { passwordReset: emailInfo().enabled, supportEmail: config.supportEmail || null },
     plans: { freeGradings: config.freeGradings, passDailyCap: config.passDailyCap, referralBonus: config.referralBonus },
     billing: paymentsInfo(),
@@ -260,8 +260,12 @@ export function createApp({ db, jwtSecret, limits = {} }) {
     if (variants.length && variantId && !variants.some((v) => v.id === variantId)) return 'Unknown question variant.';
     return null;
   };
-  const aiReady = (_req, res, next) => (aiInfo.mode === 'off'
-    ? res.status(503).json({ error: 'AI grading is not configured on this server yet.' }) : next());
+  // Checked before any allowance is reserved, so a missing key never costs anyone a grading.
+  const aiReady = (_req, res, next) => {
+    if (aiStatus().mode !== 'off') return next();
+    logMissingKey();
+    return res.status(503).json({ code: 'ai_unavailable', error: 'Grading is temporarily unavailable. Please try again later.' });
+  };
   const limitResponse = async (req, res, e) => {
     if (e instanceof LimitError) {
       await recordEvent(db, { userId: req.user.id, type: 'paywall_shown', meta: { reason: e.code, path: req.path } });
@@ -284,10 +288,10 @@ export function createApp({ db, jwtSecret, limits = {} }) {
       await recordEvent(db, { userId: req.user.id, type: 'generate', meta: { sectionId, courseId, source: source || 'any', hasTopic: Boolean(topic) } });
       res.json({ prompt: out.prompt });
     } catch (e) {
-      console.error('generate failed', e);
+      logAiError('generate', e);
       await logGenerate(db, req.user.id, { ok: false, model: e.model, usage: e.usage, meta, startedAt, error: e.message });
-      const { status, message } = describeAiError(e);
-      res.status(status).json({ error: message });
+      const d = describeAiError(e, { kind: 'generate' });
+      res.status(d.status).json({ error: d.message, code: d.code, retryable: d.retryable });
     }
   });
 
@@ -353,8 +357,9 @@ export function createApp({ db, jwtSecret, limits = {} }) {
       await failLedger(db, reservation.ledgerId, { error: abort.signal.aborted ? 'client_aborted' : e.message, model: e.model, usage: e.usage }).catch((x) => console.error(x));
       await recordEvent(db, { userId: req.user.id, type: 'grading_failed', meta: { sectionId, courseId, aborted: abort.signal.aborted, error: String(e.message).slice(0, 200) } });
       if (!abort.signal.aborted) {
-        console.error('grade failed', e);
-        send({ t: 'error', error: describeAiError(e).message });
+        logAiError('grade', e);
+        const d = describeAiError(e, { kind: 'grade' });
+        send({ t: 'error', error: d.message, code: d.code, retryable: d.retryable });
       }
     } finally {
       clearInterval(heartbeat);
