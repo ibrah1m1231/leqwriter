@@ -5,11 +5,17 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "migrate": "node scripts/migrate.js",
+    "grant-pass": "node scripts/grant-pass.js",
+    "make-admin": "node scripts/make-admin.js",
+    "simulate-webhook": "node scripts/simulate-webhook.js"
   },
   "license": "MIT",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
+    "@electric-sql/pglite": "^0.6.3",
     "bcryptjs": "^3.0.3",
     "compression": "^1.8.2",
     "express": "^5.3.0",
