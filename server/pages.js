@@ -11,6 +11,13 @@ import { GUIDES, guideBody, guideForGrader } from './guides.js';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const BOT_RE = /bot|crawl|spider|slurp|preview|facebookexternalhit|curl|wget|python|headless|lighthouse|monitor/i;
 
+// Link-preview image (source: design/og-image.html). Share-preview tags need an absolute URL, so they're
+// only emitted when APP_URL is set, like og:url and the canonical link.
+export const OG_IMAGE = {
+  path: '/og/frq-studio-1200x630.png', width: 1200, height: 630,
+  alt: "FRQ Studio: see which rubric points you're losing. A sample AP essay scored row by row: thesis, contextualization, evidence and analysis. 3 free gradings.",
+};
+
 export const LEGAL_NOTE = 'FRQ Studio is an independent study tool. It is not affiliated with or endorsed by College Board. AP® and Advanced Placement® are trademarks registered by College Board, which does not endorse this site. AI scores are practice estimates, not official AP scores.';
 
 function layout({ title, description, canonicalPath, body, scripts = [], noindex = false, ogType = 'website' }) {
@@ -30,7 +37,14 @@ ${noindex ? '<meta name="robots" content="noindex">' : ''}
 <meta property="og:type" content="${ogType}">
 <meta property="og:site_name" content="FRQ Studio">
 ${config.appUrl ? `<meta property="og:url" content="${esc(config.appUrl + canonicalPath)}">` : ''}
-<meta name="twitter:card" content="summary">
+${config.appUrl ? `<meta property="og:image" content="${esc(config.appUrl + OG_IMAGE.path)}">
+<meta property="og:image:width" content="${OG_IMAGE.width}">
+<meta property="og:image:height" content="${OG_IMAGE.height}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="${esc(OG_IMAGE.alt)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="${esc(config.appUrl + OG_IMAGE.path)}">
+<meta name="twitter:image:alt" content="${esc(OG_IMAGE.alt)}">` : '<meta name="twitter:card" content="summary">'}
 <meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="theme-color" content="#0b0920">

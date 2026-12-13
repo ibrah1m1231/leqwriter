@@ -22,7 +22,7 @@ test('every public page has a short title, a description, share tags and exactly
     for (const tag of ['og:title', 'og:description', 'og:type', 'og:site_name']) {
       assert.match(r.text, new RegExp(`<meta property="${tag}" content="[^"]+"`), `${p} ${tag}`);
     }
-    assert.match(r.text, /<meta name="twitter:card" content="summary">/, `${p} twitter:card`);
+    assert.match(r.text, new RegExp(`<meta name="twitter:card" content="${config.appUrl ? 'summary_large_image' : 'summary'}">`), `${p} twitter:card`);
     assert.equal((r.text.match(/<h1[\s>]/g) || []).length, 1, `${p} has one h1`);
     if (config.appUrl) {
       assert.ok(r.text.includes(`<link rel="canonical" href="${config.appUrl}${p}">`), `${p} canonical`);
@@ -89,5 +89,14 @@ test('each grader page links to its guide, and the footer links to all three gui
   }
   const home = (await s.req('GET', '/')).text;
   for (const g of GUIDE_PAGES) assert.ok(home.includes(`href="${g}"`), `footer links ${g}`);
+});
+
+test('without APP_URL there are no share-image tags (a relative og:image would break previews)', async () => {
+  if (config.appUrl) return; // covered by test/og.test.js
+  for (const p of PAGES) {
+    const html = (await s.req('GET', p)).text;
+    assert.ok(!/og:image|twitter:image/.test(html), `${p}: no image tags without APP_URL`);
+    assert.ok(!/og:url|rel="canonical"/.test(html), `${p}: no relative og:url/canonical`);
+  }
 });
 
