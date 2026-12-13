@@ -1,5 +1,6 @@
 // Shared helpers for the npm CLI scripts. They use the same database as the server:
 // DATABASE_URL when set, otherwise the local embedded database in ./data/pglite.
+import '../server/env.js';
 import { createDb } from '../server/db.js';
 import { migrate } from '../server/migrate.js';
 

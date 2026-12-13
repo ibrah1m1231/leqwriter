@@ -1,3 +1,4 @@
+import './server/env.js';
 import crypto from 'node:crypto';
 import { createDb } from './server/db.js';
 import { migrate } from './server/migrate.js';

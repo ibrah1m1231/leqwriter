@@ -1,21 +1,34 @@
 // Database connection: real Postgres when DATABASE_URL is set (Render, Neon, Supabase…),
 // otherwise embedded Postgres (PGlite) stored in ./data/pglite — same SQL everywhere, no setup for local dev.
-// Pass { memory: true } for an in-memory database (tests).
+// Pass { memory: true } for an in-memory database (tests), or { schema } to confine a real Postgres
+// connection to one schema (the tests do this when TEST_DATABASE_URL is set).
 import fs from 'node:fs';
 import path from 'node:path';
 
-export async function createDb({ url = process.env.DATABASE_URL, memory = false } = {}) {
-  if (url && !memory) return createPgDb(url);
+export async function createDb({ url = process.env.DATABASE_URL, memory = false, schema } = {}) {
+  if (url && !memory) return createPgDb(url, schema);
   return createPgliteDb(memory);
 }
 
-async function createPgDb(url) {
+async function createPgDb(url, schema) {
   const { default: pg } = await import('pg');
   // Render's *internal* URLs use a dot-less hostname (e.g. dpg-xxxx-a) and don't need SSL;
   // external URLs (Render external, Neon, Supabase…) do. Override with PGSSL=on|off.
   const host = new URL(url).hostname;
   const needsSsl = process.env.PGSSL ? process.env.PGSSL === 'on' : host.includes('.') && !/^(localhost|127\.0\.0\.1)$/.test(host);
-  const pool = new pg.Pool({ connectionString: url, ssl: needsSsl ? { rejectUnauthorized: false } : undefined, max: 5 });
+  const pool = new pg.Pool({
+    connectionString: url, ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+    max: Number(process.env.PG_POOL_MAX || 5),
+    connectionTimeoutMillis: 15_000, // serverless Postgres (Neon) can take a few seconds to wake up
+    idleTimeoutMillis: 30_000,
+  });
+  // Without this listener, an idle connection dropped by the server (Neon suspends idle databases,
+  // providers restart for maintenance) would crash the whole process. The pool just reconnects.
+  pool.on('error', (e) => console.warn('[db] idle connection closed:', e.message));
+  if (schema) {
+    if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw new Error('invalid schema name');
+    pool.on('connect', (client) => { client.query(`SET search_path TO ${schema}`).catch(() => {}); });
+  }
   // COUNT(*) etc. come back as bigint; small counts are safe as JS numbers.
   pg.types.setTypeParser(20, (v) => Number(v));
   pg.types.setTypeParser(1700, (v) => Number(v));

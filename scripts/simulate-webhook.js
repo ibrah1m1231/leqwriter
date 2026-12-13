@@ -5,6 +5,7 @@
 //   npm run simulate-webhook -- refunded --email student@example.com --order sim_1234
 // Options: --url http://localhost:3000 (localhost only)  --order <id>  --amount 2499 (cents)  --partial  --event-id <id> (re-send to test idempotency)
 // Needs POLAR_WEBHOOK_SECRET in the environment, the same value the running server uses.
+import '../server/env.js';
 import crypto from 'node:crypto';
 import { args, fail } from './_cli.js';
 import { sign, candidateKeys } from '../server/payments/polar.js';
