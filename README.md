@@ -28,6 +28,7 @@ All settings are documented in [`.env.example`](.env.example). Copy it to `.env`
 | `npm test` | Runs the automated tests (in-memory DB, mock AI): plan gating, usage counting, webhooks, admin access, password reset. |
 | `npm run test:pg` | Runs the same tests on a real Postgres (`TEST_DATABASE_URL`), each file in a throwaway schema that is dropped afterwards. |
 | `npm run migrate` | Runs the migration by hand. Safe to repeat. |
+| `npm run copy-db` | Copies `users` + `attempts` from `SOURCE_DATABASE_URL` to `TARGET_DATABASE_URL` (e.g. Render → Neon) without pg_dump. Dry run by default (counts only); add `-- --write` to copy and verify. Safe to re-run; never prints the connection strings. |
 | `npm run make-admin -- you@example.com` | Makes an existing account an admin. Add `--remove` to undo. |
 | `npm run grant-pass -- student@example.com [--amount 24.99]` | Grants the Season Pass by hand. Add `--revoke` to take it away. |
 | `npm run simulate-webhook -- paid --email student@example.com` | Sends a signed, Polar-shaped webhook to a server on localhost (needs `POLAR_WEBHOOK_SECRET`). Refuses any other host, and refuses when `NODE_ENV` or `POLAR_SERVER` is `production`. |
