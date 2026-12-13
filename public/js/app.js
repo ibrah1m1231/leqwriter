@@ -79,14 +79,23 @@ window.addEventListener('hashchange', route);
 // =========================================================================
 // Nav / auth
 // =========================================================================
+// Which Pass limit is the tightest right now: 'today', 'this week' or 'this season'. Bonus gradings are on top
+// of the day and week limits (server/usage.js), so gradingsLeft can be higher than the day's count.
+function passWindow(u) {
+  const passLeft = Math.min(u.leftToday ?? 0, u.leftThisWeek ?? 0, u.seasonLeft ?? 0);
+  if (u.seasonLeft === passLeft && u.seasonLeft < Math.min(u.leftToday, u.leftThisWeek) + (u.bonusCredits || 0)) return 'this season';
+  return u.leftThisWeek < u.leftToday ? 'this week' : 'today';
+}
+const passLeftText = (u) => `${u.gradingsLeft} grading${u.gradingsLeft === 1 ? '' : 's'} left ${passWindow(u)}`;
+
 function usagePill() {
   const u = state.me?.usage;
   if (!u) return '';
   // The words in .pill-long are hidden on small phones, leaving e.g. "3 left".
   const label = u.plan === 'pass'
-    ? `${u.leftToday}${u.bonusCredits ? ` + ${u.bonusCredits}` : ''} left<span class="pill-long"> today</span>`
+    ? `${u.gradingsLeft} left<span class="pill-long"> ${passWindow(u)}</span>`
     : `${u.gradingsLeft}<span class="pill-long"> free grading${u.gradingsLeft === 1 ? '' : 's'}</span> left`;
-  const cls = u.plan === 'pass' ? 'pass' : u.gradingsLeft ? '' : 'empty';
+  const cls = u.plan === 'pass' ? (u.gradingsLeft ? 'pass' : 'pass empty') : u.gradingsLeft ? '' : 'empty';
   return `<a class="usage-pill ${cls}" href="#/account" title="Your plan and usage">${u.plan === 'pass' ? '<b>PASS</b>' : ''}${label}</a>`;
 }
 
@@ -649,7 +658,7 @@ function viewSetup(sectionId) {
       <div class="summary-row"><span>Mode</span><span>${setup.mode === 'guided' ? 'Guided 🧭' : 'Normal 🎯'}</span></div>
       <button class="btn btn-primary btn-lg" id="genBtn">${state.auth ? 'Generate my prompt ✦' : 'Sign up free to start ✦'}</button>
       <div class="note">${!state.auth ? `${state.config?.plans?.freeGradings ?? 3} free gradings · no card needed`
-        : state.me ? (state.me.usage.plan === 'pass' ? `Season Pass · ${state.me.usage.leftToday} gradings left today` : `${state.me.usage.gradingsLeft} free grading${state.me.usage.gradingsLeft === 1 ? '' : 's'} left`) : 'Your attempt will be saved to your account.'}</div>`;
+        : state.me ? (state.me.usage.plan === 'pass' ? `Season Pass · ${passLeftText(state.me.usage)}` : `${state.me.usage.gradingsLeft} free grading${state.me.usage.gradingsLeft === 1 ? '' : 's'} left`) : 'Your attempt will be saved to your account.'}</div>`;
 
     // wire
     $$('[data-course]', steps).forEach((b) => (b.onclick = () => { setup.courseId = b.dataset.course; render(); }));
@@ -779,7 +788,7 @@ function viewWrite() {
       <span class="wc"><b id="wc">0</b> words</span>
       <button class="btn btn-ghost btn-sm" id="modeBtn" title="Toggle guided mode">${s.mode === 'guided' ? '🧭 Guided' : '🎯 Normal'}</button>
       <button class="btn btn-primary" id="submitBtn">Submit for grading ✦</button>
-      ${state.me ? `<span class="wc left-note">${state.me.usage.plan === 'pass' ? `${state.me.usage.leftToday} left today` : `${state.me.usage.gradingsLeft} free left`}</span>` : ''}
+      ${state.me ? `<span class="wc left-note">${state.me.usage.plan === 'pass' ? `${state.me.usage.gradingsLeft} left ${passWindow(state.me.usage)}` : `${state.me.usage.gradingsLeft} free left`}</span>` : ''}
     </div>
     <div class="write-grid ${s.mode === 'guided' ? 'guided' : ''}" id="wgrid">
       <aside class="panel glass">${promptPanelHtml(s.prompt, s.sectionId)}</aside>
@@ -984,7 +993,7 @@ async function gradeSession(s) {
     location.hash = `#/result/${attempt.id}`;
   } catch (e) {
     overlay.remove();
-    if (e.code === 'free_limit' || e.code === 'daily_cap') openPaywall({ reason: e.code, usage: e.usage, draft: true });
+    if (['free_limit', 'daily_cap', 'weekly_cap', 'season_cap'].includes(e.code)) openPaywall({ reason: e.code, usage: e.usage, draft: true });
     else if (e.code === 'duplicate' && e.attemptId) {
       // Same answer to the same question was already graded: show that result instead of paying again.
       state.session = null;
@@ -1199,15 +1208,28 @@ function openPaywall({ reason = 'free_limit', usage = null, draft = false } = {}
   const b = state.me?.billing || state.config?.billing || {};
   const plans = state.config?.plans || {};
   const u = usage || state.me?.usage;
-  if (reason === 'daily_cap') {
-    const resets = u?.resetsAt ? new Date(u.resetsAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'tomorrow';
+  if (reason === 'daily_cap' || reason === 'weekly_cap' || reason === 'season_cap') {
+    // Pass fair-use limits. The server decides which one applies and when it lifts (usage.availableAt).
+    const when = u?.availableAt || (reason === 'daily_cap' ? u?.resetsAt : null);
+    const whenText = when ? new Date(when).toLocaleString(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' }) : '';
+    const saved = draft ? ' Your draft is saved.' : '';
+    const support = state.config?.auth?.supportEmail;
+    const invite = `<p class="alt" style="font-size:12.5px">Invite a friend for +${plans.referralBonus ?? 3} bonus gradings, which work on top of the daily and weekly limits. <a href="#/account">Get your link</a></p>`;
+    const copy = {
+      daily_cap: ['🌙', `That's today's ${plans.passDailyCap ?? 10} gradings`,
+        `You can grade again ${whenText ? `at ${esc(whenText)}` : 'tomorrow'}.${saved} Rewrite or reread today's feedback in the meantime.`, invite],
+      weekly_cap: ['🗓️', `That's ${plans.passWeeklyCap ?? 40} gradings this week`,
+        `The weekly limit is rolling: each grading frees up 7 days after you made it. Your next one opens ${whenText ? `${esc(whenText)}` : 'within 7 days'}.${saved}`, invite],
+      season_cap: ['🏁', `You've used your Pass's ${plans.passSeasonCap ?? 250} gradings`,
+        `That's the fair-use limit that keeps the Season Pass affordable for everyone.${saved} If you need more before your exam, ${support ? `email <a href="mailto:${esc(support)}">${esc(support)}</a>` : 'contact support'} and we'll help.`, ''],
+    }[reason];
     openModal(`
       <button class="icon-btn close" data-close aria-label="Close">✕</button>
-      <div style="text-align:center"><div style="font-size:46px;margin-bottom:6px">🌙</div>
-      <h2>That's today's ${plans.passDailyCap ?? 10} gradings</h2>
-      <p class="sub">Your Season Pass resets at ${esc(resets)}.${draft ? ' Your draft is saved.' : ''} Rewrite or reread today's feedback in the meantime.</p>
+      <div style="text-align:center"><div style="font-size:46px;margin-bottom:6px">${copy[0]}</div>
+      <h2>${copy[1]}</h2>
+      <p class="sub">${copy[2]}</p>
       <button class="btn btn-primary" data-close>Got it</button>
-      <p class="alt" style="font-size:12.5px">Invite a friend for +${plans.referralBonus ?? 3} bonus gradings, which work on top of the daily cap. <a href="#/account">Get your link</a></p></div>`);
+      ${copy[3]}</div>`);
     return;
   }
   const title = reason === 'free_limit' ? `You've used your ${plans.freeGradings ?? 3} free gradings` : `Upgrade to the ${esc(b.passName || 'Exam Season Pass')}`;
@@ -1219,7 +1241,7 @@ function openPaywall({ reason = 'free_limit', usage = null, draft = false } = {}
     <div class="pw-card">
       <div class="pw-price">${money(b.priceCents ?? 2499)} <span>one-time · no subscription</span></div>
       <ul class="list good" style="margin-top:8px">
-        <li>Up to ${plans.passDailyCap ?? 10} gradings every day</li>
+        <li>Up to ${plans.passDailyCap ?? 10} gradings a day, ${plans.passWeeklyCap ?? 40} a week</li>
         <li>Access through ${esc(fmtPassDate(b.passExpiresAt) || 'May 31, 2027')}</li>
         <li>Every course and question type</li>
       </ul>
@@ -1268,7 +1290,9 @@ async function viewAccount(params) {
   if (!me) { view.innerHTML = '<div class="empty glass"><p>Couldn\'t load your account. Check your connection and try again.</p></div>'; return; }
   const { usage: u, referral: r, payments, billing: b } = me;
   const pass = u.plan === 'pass';
-  const pct = pass ? (u.dailyCap ? u.usedToday / u.dailyCap : 0) : (u.freeLimit ? u.freeUsed / u.freeLimit : 0);
+  // For a Pass, the meter shows whichever limit is closest (day, rolling week or season).
+  const pct = pass ? Math.max(u.dailyCap ? u.usedToday / u.dailyCap : 0, u.weeklyCap ? u.usedThisWeek / u.weeklyCap : 0, u.seasonCap ? u.seasonUsed / u.seasonCap : 0)
+    : (u.freeLimit ? u.freeUsed / u.freeLimit : 0);
 
   view.innerHTML = `
     <div class="section-head" style="margin-top:40px"><div><div class="eyebrow">Account</div><h2>${esc(me.user.name)}</h2><p class="muted" style="margin:6px 0 0">${esc(me.user.email)}</p></div></div>
@@ -1280,6 +1304,7 @@ async function viewAccount(params) {
           : `<p class="muted">${u.freeLeft} of ${u.freeLimit} free gradings left${u.bonusCredits ? `, plus ${u.bonusCredits} bonus` : ''}.</p>`}
         <div class="meter"><div style="transform:scaleX(${Math.min(1, pct)})"></div></div>
         <p class="muted" style="font-size:13px;margin-top:8px">${pass ? `${u.usedToday} of ${u.dailyCap} gradings used today · resets ${new Date(u.resetsAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : `${u.freeUsed} used`}${u.bonusCredits ? ` · ${u.bonusCredits} bonus credit${u.bonusCredits === 1 ? '' : 's'}` : ''}</p>
+        ${pass ? `<p class="muted" style="font-size:12.5px;margin-top:4px">${u.usedThisWeek} of ${u.weeklyCap} in the last 7 days · ${u.seasonUsed} of ${u.seasonCap} this season <a href="/terms#fair-use" target="_blank" title="Fair-use limits">(fair use)</a></p>` : ''}
         ${!pass && b.available ? `<button class="btn btn-primary" id="accBuy" style="margin-top:16px">Get the ${esc(b.passName)}: ${money(b.priceCents)}</button>` : ''}
         ${!pass && !b.available ? `<p class="muted" style="margin-top:14px;font-size:13px">${b.seasonOver ? 'The Season Pass for this season has ended.' : 'Upgrades open soon.'}</p>` : ''}
       </section>

@@ -499,7 +499,7 @@ async function viewUser(id) {
     </div>
 
     <div class="a-tiles">
-      <div class="a-tile"><div class="k">Gradings left now</div><div class="v">${num(us.gradingsLeft)}</div><div class="s">${passOn ? `${num(us.usedToday)}/${num(us.dailyCap)} used today` : `${num(us.freeUsed)}/${num(us.freeLimit)} free used`} · ${num(us.bonusCredits)} bonus</div></div>
+      <div class="a-tile"><div class="k">Gradings left now</div><div class="v">${num(us.gradingsLeft)}</div><div class="s">${passOn ? `${num(us.usedToday)}/${num(us.dailyCap)} today · ${num(us.usedThisWeek)}/${num(us.weeklyCap)} week · ${num(us.seasonUsed)}/${num(us.seasonCap)} season` : `${num(us.freeUsed)}/${num(us.freeLimit)} free used`} · ${num(us.bonusCredits)} bonus</div></div>
       <div class="a-tile"><div class="k">Gradings (all-time)</div><div class="v">${num(t.gradings)}</div><div class="s">${num(t.failed)} failed · ${num(t.generations)} prompts generated</div></div>
       <div class="a-tile"><div class="k">Avg score</div><div class="v">${pct(t.avg_pct)}</div></div>
       <div class="a-tile"><div class="k">Est. API cost</div><div class="v">${usdF(t.cost, 3)}</div><div class="s">${num(t.tin)} in / ${num(t.tout)} out tokens</div></div>
