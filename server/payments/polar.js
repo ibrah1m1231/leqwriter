@@ -8,26 +8,40 @@ const TOLERANCE_SEC = 5 * 60;
 
 export const name = 'polar';
 
+// Polar rejects a prefilled customer_email whose domain can't receive mail (a typo like gmial.com, or
+// example.com) with a 422. The account is matched by external_customer_id / metadata.user_id, not by email,
+// so we then retry once without prefilling it and the buyer types a working email on Polar's page.
+const emailRejected = (status, body) => status === 422
+  && Array.isArray(body?.detail) && body.detail.some((d) => Array.isArray(d?.loc) && d.loc.includes('customer_email'));
+
 export async function createCheckout({ user, successUrl, returnUrl }) {
-  const res = await fetch(`${BASE()}/v1/checkouts/`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${config.polar.accessToken}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      products: [config.polar.productId],
-      customer_email: user.email,
-      external_customer_id: user.id,
-      metadata: { user_id: user.id },
-      success_url: successUrl,
-      return_url: returnUrl,
-    }),
-    signal: AbortSignal.timeout(15000),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || !body.url) {
-    console.error('[polar] checkout failed', res.status, JSON.stringify(body).slice(0, 500));
+  const post = async (withEmail) => {
+    const res = await fetch(`${BASE()}/v1/checkouts/`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${config.polar.accessToken}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        products: [config.polar.productId],
+        ...(withEmail ? { customer_email: user.email } : {}),
+        external_customer_id: user.id,
+        metadata: { user_id: user.id },
+        success_url: successUrl,
+        return_url: returnUrl,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    return { status: res.status, ok: res.ok, body: await res.json().catch(() => ({})) };
+  };
+  let r = await post(true);
+  if (emailRejected(r.status, r.body)) {
+    console.warn('[polar] account email rejected by Polar; retrying checkout without prefilling it');
+    r = await post(false);
+  }
+  if (!r.ok || !r.body.url) {
+    // Log Polar's reason but not the buyer's email (it's echoed back in validation errors).
+    console.error('[polar] checkout failed', r.status, JSON.stringify(r.body).replaceAll(user.email, '<email>').slice(0, 500));
     throw Object.assign(new Error('Could not start checkout. Please try again in a minute.'), { status: 502 });
   }
-  return { url: body.url, id: body.id };
+  return { url: r.body.url, id: r.body.id };
 }
 
 // Standard Webhooks signature: base64(HMAC-SHA256(key, `${id}.${timestamp}.${body}`)), header "v1,<sig> v1,<sig2>".
