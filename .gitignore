@@ -1,4 +1,8 @@
 node_modules/
 data/
-.env
 *.log
+
+# Secrets: never commit real env files. Only the documented example is tracked.
+.env
+.env.*
+!.env.example

@@ -1,0 +1,57 @@
+<!-- Source for public/og/frq-studio-1200x630.png (the link-preview image). Spec: vault note "14 - OG Image Brief".
+     Re-render at $0 with headless Edge or Chrome (Windows paths shown):
+     msedge --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,630 --screenshot=C:\path\to\frq-studio-1200x630.png file:///C:/path/to/design/og-image.html
+     Keep the price off the image (it gets cached for weeks) and keep the "Sample" label on the rubric card. -->
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    background: #0b0920;
+    background-image:
+      radial-gradient(700px 420px at 92% 8%, rgba(34,211,238,.28), transparent 70%),
+      radial-gradient(760px 520px at 8% 100%, rgba(167,139,250,.34), transparent 70%);
+    color: #f1eeff; font-family: 'Segoe UI', system-ui, Arial, sans-serif;
+    position: relative;
+  }
+  .wrap { position: absolute; left: 60px; right: 60px; top: 50px; bottom: 50px; }
+  .brand { display: flex; align-items: center; gap: 16px; }
+  .mark { width: 60px; height: 60px; border-radius: 16px; background: linear-gradient(135deg, #a78bfa, #22d3ee);
+    display: flex; align-items: center; justify-content: center; font-family: Georgia, serif; font-style: italic; font-size: 36px; color: #fff; }
+  .word { font-size: 40px; font-weight: 800; letter-spacing: -.5px; }
+  .word em { font-family: Georgia, 'Palatino Linotype', serif; font-weight: 400; color: #c3bde6; }
+  .left { position: absolute; left: 0; top: 96px; width: 560px; }
+  h1 { margin: 0; font-family: Georgia, 'Palatino Linotype', serif; font-size: 56px; line-height: 1.06; font-weight: 700; letter-spacing: -.5px; }
+  h1 span { background: linear-gradient(90deg, #a78bfa, #22d3ee 60%, #f472b6); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { margin: 18px 0 0; font-size: 28px; line-height: 1.3; color: #c3bde6; }
+  .pill { display: inline-block; margin-top: 24px; padding: 12px 26px; border-radius: 999px; font-size: 28px; font-weight: 700;
+    color: #0b0820; background: linear-gradient(90deg, #a78bfa, #22d3ee); }
+  .card { position: absolute; right: 0; top: 96px; width: 410px; background: #17143a; border: 2px solid rgba(167,139,250,.35);
+    border-radius: 22px; padding: 26px 28px 22px; box-shadow: 0 30px 60px -20px rgba(0,0,0,.6); }
+  .tag { font-size: 26px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #a78bfa; }
+  .row { display: flex; align-items: center; justify-content: space-between; font-size: 28px; padding: 12px 0; border-bottom: 1px solid rgba(195,189,230,.14); }
+  .row b { font-weight: 600; }
+  .s { font-weight: 800; font-variant-numeric: tabular-nums; }
+  .ok { color: #34d399; } .no { color: #f87171; } .mid { color: #fbbf24; }
+  .total { display: flex; justify-content: space-between; align-items: baseline; padding-top: 14px; }
+  .total .big { font-family: Georgia, serif; font-size: 44px; font-weight: 700; }
+  .total .lbl { font-size: 28px; color: #c3bde6; }
+  .foot { position: absolute; left: 0; right: 0; bottom: 0; font-size: 28px; color: #c3bde6; }
+</style></head>
+<body><div class="wrap">
+  <div class="brand"><div class="mark">5</div><div class="word">FRQ <em>Studio</em></div></div>
+  <div class="left">
+    <h1>See which rubric points <span>you're losing.</span></h1>
+    <p class="sub">AI feedback for AP FRQs, DBQs, LEQs &amp; SAQs, row by row.</p>
+    <div class="pill">3 free gradings · no card</div>
+  </div>
+  <div class="card">
+    <div class="tag">Sample · APUSH LEQ</div>
+    <div class="row"><b>Thesis</b><span class="s ok">1/1 ✓</span></div>
+    <div class="row"><b>Context</b><span class="s no">0/1 ✗</span></div>
+    <div class="row"><b>Evidence</b><span class="s ok">2/2 ✓</span></div>
+    <div class="row"><b>Analysis</b><span class="s mid">1/2 ~</span></div>
+    <div class="total"><span class="lbl">Sample score</span><span class="big">4/6</span></div>
+  </div>
+  <div class="foot">Practice estimates · Not affiliated with College Board</div>
+</div></body></html>

@@ -1,71 +1,100 @@
 # FRQ Studio
 
-AP free-response practice with instant AI grading on the official College Board rubrics.
+AP free-response practice with instant AI grading against College Board-style rubrics.
+Not affiliated with or endorsed by College Board. Scores are estimates.
 
-- **Sections by question type:** LEQ, DBQ, SAQ (History) · AAQ, EBQ (Psych) · Gov Argument, Concept Application, Quantitative Analysis, SCOTUS/Comparative · HuG and Econ FRQs · Rhetorical Analysis, Synthesis, Argument (Lang) · Poetry, Prose, Literary Argument (Lit) · Science, Math/Stats and CSA FRQs.
-- **Pick a class and unit** (or "any"), optionally type a **topic**, and choose **Past AP exam**, **AI original**, or **Surprise me**.
-- **Guided mode:** structure template with "insert starter" buttons, prompt-specific hints (hidden until you reveal them), and the rubric beside the editor. **Normal mode:** just the prompt and the clock.
-- **Real exam timing**, with a countdown ring, a time's-up prompt, and tracked overtime. Drafts autosave.
-- **Instant grading** streamed live: score, criterion-by-criterion rubric breakdown, strengths and next steps, **highlighted and underlined annotations** on your original, a **word-level diff** of your original against an upgraded version, and the clean upgraded essay.
-- **Accounts or guest mode.** Logged-in history is stored in Postgres. Guest history stays in the browser and moves into the account automatically when the guest signs up.
+- **20 question types across 18 AP courses:** LEQ, DBQ, SAQ (History), AAQ and EBQ (Psych), the Gov FRQs, HuG and Econ FRQs, Lang and Lit essays, and Science, Math/Stats and CSA FRQs.
+- **Guided mode** (structure template, hints, rubric beside the editor) or **normal mode** (just the prompt and the clock), with real exam timing.
+- **Streaming grading:** score, criterion-by-criterion breakdown, annotations on the original, a word-level diff against an upgraded version, and the upgraded essay.
+- **Plans:** 3 free gradings per account, then the one-time **Exam Season Pass** ($24.99, through May 31, 2027, fair use: 10 gradings a day, 40 per rolling 7 days, 250 per season). Everything is enforced on the server.
+- **Private admin dashboard** at `/admin`: users, per-user activity, revenue, funnel, API cost and margin, and an audit log.
 
 ## Run locally
 
 ```bash
 npm install
-npm start
+MOCK_AI=on npm start          # placeholder AI, no key, no cost (local only)
+# or put ANTHROPIC_API_KEY=... in .env and run: npm start
 ```
 
-No API key is needed. Optional settings are listed in `.env.example`.
+Open http://localhost:3000. With no `DATABASE_URL`, data goes to an embedded Postgres in `./data/pglite`, which needs no setup.
+All settings are documented in [`.env.example`](.env.example). Copy it to `.env`: `npm start` and the npm scripts load `.env` automatically (real environment variables win). The tests never read it.
 
-Open http://localhost:3000.
+## Scripts
+
+| Command | What it does |
+| --- | --- |
+| `npm start` | Runs the server. Applies the database migration first (idempotent). |
+| `npm test` | Runs the automated tests (in-memory DB, mock AI): plan gating, usage counting, webhooks, admin access, password reset. |
+| `npm run test:pg` | Runs the same tests on a real Postgres (`TEST_DATABASE_URL`), each file in a throwaway schema that is dropped afterwards. |
+| `npm run migrate` | Runs the migration by hand. Safe to repeat. |
+| `npm run copy-db` | Copies `users` + `attempts` from `SOURCE_DATABASE_URL` to `TARGET_DATABASE_URL` (e.g. Render → Neon) without pg_dump. Dry run by default (counts only); add `-- --write` to copy and verify. Safe to re-run; never prints the connection strings. |
+| `npm run make-admin -- you@example.com` | Makes an existing account an admin. Add `--remove` to undo. |
+| `npm run grant-pass -- student@example.com [--amount 24.99]` | Grants the Season Pass by hand. Add `--revoke` to take it away. |
+| `npm run simulate-webhook -- paid --email student@example.com` | Sends a signed, Polar-shaped webhook to a server on localhost (needs `POLAR_WEBHOOK_SECRET`). Refuses any other host, and refuses when `NODE_ENV` or `POLAR_SERVER` is `production`. |
+
+The scripts use the same database as the server: `DATABASE_URL` when it's set, otherwise `./data/pglite`.
+- **Production:** run them from your own computer with `DATABASE_URL` set to the database's *External* URL from Render. Render Shell works too, but only on paid instances.
+- **Locally:** the embedded database allows one process at a time, so stop the server before you run a script.
 
 ## Deploy on Render
 
-1. Push this folder to a GitHub repo.
-2. In Render: **New + → Blueprint** → select the repo. `render.yaml` creates:
-   - a **Node web service** (`npm ci` / `npm start`)
-   - a **free Postgres database**, which is wired to `DATABASE_URL` automatically
-   - a random `JWT_SECRET`
-3. Deploy. No API key is needed. Health check: `/api/health`.
+1. In Render, go to **New + → Blueprint** and select the repo. `render.yaml` creates the web service, a Postgres database and a random `JWT_SECRET`.
+2. Set the secrets marked `sync: false`: `ANTHROPIC_API_KEY`, `APP_URL`, and the `POLAR_*` values (plus `ADMIN_SECRET` if you want one).
+3. Deploy. The health check is at `/api/health`.
 
 **Notes**
-- Render's free Postgres expires after a set period (see Render's docs). For long-term free storage, create a free Postgres on **Neon** or **Supabase**, then set its connection string as `DATABASE_URL` on the web service (and remove the `databases:` block from `render.yaml`).
-- Free web services sleep when idle, so the first request after a while can take up to a minute.
-- Without `DATABASE_URL`, data is written to `data/db.json`, which Render wipes on every deploy or restart.
+- Render's free Postgres expires after a limited period. Before real customers arrive, either upgrade it to a paid instance or point `DATABASE_URL` at a free Neon or Supabase database.
+- Free web services sleep when idle, so the first request after a pause can take up to a minute.
 
-## How the AI works (no API key)
+## AI grading
 
-By default the AI runs **from the visitor's browser** using [Pollinations](https://pollinations.ai)' free anonymous tier. There's no API key, no sign-up, and no login for you or your visitors.
+All AI calls run on the server (`server/ai.js`) through the official Anthropic SDK. Browsers never talk to an AI provider and never see the key.
+- **Settings:** `ANTHROPIC_API_KEY` (required) and `ANTHROPIC_MODEL` (optional, default `claude-opus-5-5`). Prompts, rubric rules and output schemas are in `server/prompts.js` and aren't served to browsers.
+- **Output:** structured JSON output, then strict validation (`validateGrade`). A malformed or cut-off result is a retryable error, and the grading isn't counted.
+- **Timeouts and retries:** each request times out after `ANTHROPIC_TIMEOUT_MS` (180 s). The SDK's own retries are off. A request is retried once, and only after an HTTP 529 "overloaded" that arrived before any output, so nothing can be billed or counted twice.
+- **Errors:** users see "busy" or "temporarily unavailable". The real cause (status, error type, request id, hints like "out of credits") goes to the server log only.
+- **Missing key:** grading and prompt requests return 503 before any allowance is reserved, and the problem is logged. There is no fallback AI.
+- **Cost:** input, output and cache tokens, the model and the estimated cost of every call go to `usage_ledger`. Prices are set by `AI_PRICE_*` in `.env.example`.
 
-- Requests go straight from each visitor's browser to `text.pollinations.ai`, so every visitor uses their own per-IP free allowance. Routing them through your Render server would make all visitors share one IP.
-- The free tier caps each reply at about 1,500 tokens and allows roughly one long reply every 45 seconds per IP. The app splits grading into two calls to fit:
-  1. score, rubric, feedback and annotations, which appear right away
-  2. the upgraded essay, written in the background and shown live on the results page
-- If Pollinations asks the visitor to wait, the app shows a countdown and retries automatically.
-- Every request carries a random `seed`, so identical requests don't return cached answers.
+## Password reset
 
-The free tier is a public community service with no uptime guarantee. If it ever goes away or gets too slow, set `ANTHROPIC_API_KEY` (see below) and the site switches to server-side AI without any code changes.
+"Forgot your password?" in the login box emails a link to `/app#/reset?token=…`.
+- The token is 32 random bytes, works once and expires after `RESET_TOKEN_MINUTES` (60). Only its SHA-256 is stored.
+- The token sits in the URL fragment, so browsers never send it to the server logs or in a Referer header.
+- `/api/auth/forgot` gives the same answer whether or not the email has an account, and sends the email in the background. It allows 5 requests per 15 minutes per IP and 3 emails per account per hour.
+- Resetting bumps the user's `token_version`, which logs out every existing session.
+- **Email:** set `RESEND_API_KEY` or `BREVO_API_KEY` plus `EMAIL_FROM`. Without one, development prints the link to the server log, and production asks people to contact `SUPPORT_EMAIL`.
 
-What the AI does (prompt builders and schemas live in `public/js/prompts.js`):
+## Payments (Polar)
 
-- **Generate:** writes an exam-accurate prompt plus stimulus (DBQ documents, AAQ study, EBQ and Synthesis sources, passages, data tables, code), hidden scoring guidelines, and guided-mode hints. Past-exam prompts are recalled from released College Board FRQs. If the model can't recall one accurately, it writes an original and labels it that way.
-- **Grade:** scores against the official rubric plus the prompt-specific guidelines, then returns annotations (exact quotes, which the browser highlights), and a revision that keeps your wording so the diff stays readable. Output streams in, so the score appears as soon as it's decided.
+Polar is the merchant of record, so it handles card data, sales tax and VAT. This app never sees card details.
 
-**Optional server mode:** if you set `ANTHROPIC_API_KEY` on the server, the AI runs there instead (Claude Opus 5.5 with structured outputs and per-user rate limits), and visitors share your rate limits instead of Pollinations'.
+- **Checkout:** `POST /api/checkout` creates a Polar checkout tied to the logged-in account. It passes the user id as metadata and `external_customer_id`, and returns the user to `/app#/account?checkout=success`.
+- **Webhook:** `POST /api/webhooks/polar` verifies the Standard Webhooks signature against the raw body, with a 5-minute timestamp tolerance. Each event id is processed once (`processed_webhooks`).
+  - `order.paid` grants the pass.
+  - A full `order.refunded` removes it, unless another paid order exists. A partial refund keeps access.
+  - Unknown events are acknowledged and ignored.
+- **Manual fallback:** without Polar keys, the Buy button opens `CHECKOUT_URL` if it's set. You then grant access from `/admin` or with `npm run grant-pass`.
+- **Swapping providers:** write an adapter like `server/payments/polar.js` (`createCheckout`, `verifyWebhook`, `normalize`) and register it in `server/payments/index.js`.
 
 ## Project layout
 
 ```
-server.js            Express app: auth, generate, grade (NDJSON stream), history, static files
-server/ai.js         Optional server-side AI (only with ANTHROPIC_API_KEY)
-server/db.js         Postgres store (or JSON-file fallback)
-server/mock.js       Placeholder AI for UI development (MOCK_AI=on)
-public/index.html    App shell + animated backdrop
-public/css/styles.css
-public/js/ai-browser.js  Free in-browser AI via Pollinations (default)
-public/js/prompts.js Prompt builders, schemas, output validation (shared)
-public/js/data.js    Courses, units, question types, rubrics, guided templates (shared with server)
-public/js/app.js     SPA: router, views, timer, grading stream, history, auth
-public/js/util.js    Diff engine, annotation highlighter, toasts, confetti
+server.js                 Starts the app: DB → migration → Express
+server/app.js             Routes: auth, me/usage, generate, grade (NDJSON stream), history, checkout, webhooks
+server/config.js          All env-driven settings and limits
+server/usage.js           Plan + usage logic (free total, day/week/season caps, bonus credits, reservations, referrals)
+server/billing.js         Applies purchase/refund events idempotently; manual grant/revoke
+server/payments/          Provider facade + Polar adapter
+server/admin.js           /api/admin/* (admin-only, audited)
+server/events.js          Server-side event tracking
+server/migrate.js         Idempotent schema + backfill
+server/pages.js, seo.js   Landing, SEO pages (/dbq-grader, /leq-grader, /saq-grader), legal pages, sitemap
+server/ai.js, mock.js     Anthropic calls with token/cost reporting; mock AI for dev/tests
+views/                    Landing + legal page templates (server-rendered, no JS required)
+admin/                    Admin dashboard (served only at /admin, no data in the HTML)
+public/app.html, js/, css/  The practice app (SPA at /app)
+scripts/                  CLI helpers (migrate, make-admin, grant-pass, simulate-webhook)
+test/                     node:test suites
 ```

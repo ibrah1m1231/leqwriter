@@ -1,5 +1,5 @@
-// Prompt builders + output schemas, shared by the browser (free Pollinations mode) and the server (API-key mode).
-import { COURSES, getSection, resolveSpec } from './data.js';
+// Prompt builders, output schemas and response validation for the Anthropic API (server only; never sent to browsers).
+import { COURSES, getSection, resolveSpec } from '../public/js/data.js';
 
 // ---------------------------------------------------------------------------
 // JSON schemas for structured outputs
@@ -148,7 +148,7 @@ function sectionSpecificGuide(section, courseId, spec) {
   return map[section.id] || '';
 }
 
-export function buildGenerateMessages({ sectionId, courseId, unitId, variantId, topic, source }, { compact = false } = {}) {
+export function buildGenerateMessages({ sectionId, courseId, unitId, variantId, topic, source }) {
   const section = getSection(sectionId);
   const course = COURSES[courseId];
   const spec = resolveSpec(sectionId, courseId, variantId);
@@ -176,9 +176,7 @@ Format requirements for this question type: ${sectionSpecificGuide(section, cour
 Stimulus requirements: ${STIMULUS_GUIDE[section.stimulus] || ''}
 
 Official rubric for this question type (scoringGuidelines must follow it and add prompt-specific acceptable answers/examples):
-${section.rubric}${compact ? `
-
-LENGTH BUDGET (hard limit — your whole reply must stay under about 900 words or it will be cut off): each document/source at most 70 words; a single passage/article at most 380 words; scoringGuidelines at most 110 words; directions at most 40 words; 3–4 guidedHints of one short sentence each. Keep excerpts tight but authentic.` : ''}
+${section.rubric}
 Variety seed: ${Math.random().toString(36).slice(2, 8)} (use it to pick a different angle each time).`;
 
   return { system, user };
@@ -223,79 +221,27 @@ const SCORE_RULES = `- Score each rubric criterion separately. The sum of "earne
 
 const REVISION_RULES = `- The upgraded version must be THE STUDENT'S OWN response improved to earn full (or near-full) credit. Keep the student's structure, voice and as much of their original wording as possible; fix errors, sharpen the thesis, add missing evidence/analysis/contextualization/complexity, and expand where needed. Do not rewrite from scratch — the student will view a word-level diff between their original and your revision, so unchanged sentences should stay identical. Keep paragraph breaks. If the response is blank or off-topic, write a model response instead.`;
 
-/**
- * phase "full"    → one JSON object with score + revision (server mode, large outputs)
- * phase "score"   → compact JSON without revisedResponse/revisionNotes (free browser mode)
- * phase "upgrade" → plain text: revised essay, then ===NOTES=== lines (free browser mode)
- */
-export function buildGradeMessages(opts, { phase = 'full', feedback = null } = {}) {
+export function buildGradeMessages(opts) {
   const { head, reader } = gradeContext(opts);
   const studentBlock = `=== STUDENT RESPONSE ===\n<student_response>\n${opts.response}\n</student_response>`;
 
-  if (phase === 'upgrade') {
-    const system = `${reader} Now you are coaching: rewrite the student's response so it would earn full credit.\n\nRules:\n${REVISION_RULES}`;
-    const user = `${head}${studentBlock}
-${feedback ? `\n=== READER FEEDBACK TO ADDRESS ===\n${feedback}\n` : ''}
-OUTPUT FORMAT (plain text, no JSON, no markdown headings):
-1. The full upgraded response.
-2. Then a line containing only ===NOTES===
-3. Then 2–4 lines, each "- <what you changed> :: <why it earns points>".
-Keep the upgraded response under 650 words.`;
-    return { system, user };
-  }
-
-  const compact = phase === 'score';
   const system = `${reader} You then coach the student.
 
 Rules:
-${SCORE_RULES}${compact ? `
-- Be concise: each rubric explanation at most 2 sentences; 5–8 annotations with one-sentence comments; 2–4 strengths and 2–4 improvements of one sentence each; summary 2–3 sentences.` : `
+${SCORE_RULES}
 - Choose 5–12 annotations.
 - "revisedResponse": an upgraded version of the student's response.
 ${REVISION_RULES.replace('- The upgraded version', '  The upgraded version')}
-- revisionNotes: list the most important changes and why each earns points.`}`;
+- revisionNotes: list the most important changes and why each earns points.`;
   const user = `${head}${studentBlock}
 
 Score this response now.`;
   return { system, user };
 }
 
-export const GRADE_SCORE_SCHEMA = {
-  ...GRADE_SCHEMA,
-  required: GRADE_SCHEMA.required.filter((k) => k !== 'revisedResponse' && k !== 'revisionNotes'),
-  properties: Object.fromEntries(Object.entries(GRADE_SCHEMA.properties).filter(([k]) => k !== 'revisedResponse' && k !== 'revisionNotes')),
-};
-
-export function parseUpgrade(text) {
-  const t = String(text || '').replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/, '').trim();
-  const [essay, notes = ''] = t.split(/\n?\s*===\s*NOTES\s*===\s*\n?/i);
-  return {
-    revisedResponse: essay.trim(),
-    revisionNotes: notes.split('\n').map((l) => l.replace(/^\s*[-*•\d.]+\s*/, '').trim()).filter(Boolean).map((l) => {
-      const [change, why = ''] = l.split(/\s*::\s*/);
-      return { change: change.trim(), why: why.trim() };
-    }).filter((n) => n.change),
-  };
-}
-
-export function feedbackFor(grade) {
-  const missed = (grade.rubric || []).filter((r) => r.earned < r.possible).map((r) => `- ${r.criterion} (${r.earned}/${r.possible}): ${r.explanation}`);
-  return [...missed, ...(grade.improvements || []).map((x) => `- ${x}`)].join('\n');
-}
-
-// ---------------------------------------------------------------------------
-// Helpers for models without native structured outputs (browser mode)
-// ---------------------------------------------------------------------------
-export function jsonInstructions(schema) {
-  return `\n\nOUTPUT FORMAT: Reply with ONE valid JSON object and nothing else — no markdown fences, no commentary before or after. It must match this JSON Schema exactly (all listed properties required; use [] for empty arrays and null where allowed):\n${JSON.stringify(schema)}`;
-}
-
-export function extractJsonText(text) {
-  let t = String(text || '').trim();
-  t = t.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
-  const a = t.indexOf('{'), b = t.lastIndexOf('}');
-  if (a < 0 || b <= a) throw new SyntaxError('No JSON object found in AI output');
-  return JSON.parse(t.slice(a, b + 1));
+/** The model's output didn't match the expected shape. Retryable; the grading is not counted. */
+export class AiOutputError extends Error {
+  constructor(message) { super(message); this.name = 'AiOutputError'; this.code = 'ai_malformed'; }
 }
 
 const str = (v, d = '') => (typeof v === 'string' ? v : v == null ? d : String(v));
@@ -303,7 +249,7 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 const int = (v, d = 0) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? n : d; };
 
 export function normalizePrompt(p, fallbackPoints) {
-  if (!p || typeof p !== 'object' || !str(p.prompt).trim()) throw new SyntaxError('AI returned an incomplete prompt');
+  if (!p || typeof p !== 'object' || typeof p.prompt !== 'string' || !p.prompt.trim()) throw new AiOutputError('Malformed prompt: missing prompt text');
   return {
     sourceType: p.sourceType === 'past_exam' ? 'past_exam' : 'ai_generated',
     sourceLabel: str(p.sourceLabel, 'Original prompt in the style of the AP exam'),
@@ -325,8 +271,24 @@ export function normalizePrompt(p, fallbackPoints) {
 }
 
 const TYPES = ['thesis', 'evidence', 'analysis', 'context', 'strength', 'weakness', 'error'];
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/** Rejects anything that isn't a complete grade (score, criterion breakdown, annotations, upgraded version). */
+export function validateGrade(g) {
+  const bad = (why) => { throw new AiOutputError(`Malformed grade: ${why}`); };
+  if (!g || typeof g !== 'object' || Array.isArray(g)) bad('not an object');
+  if (!Array.isArray(g.rubric) || !g.rubric.length) bad('no rubric rows');
+  for (const r of g.rubric) {
+    if (!r || typeof r !== 'object' || typeof r.criterion !== 'string' || !r.criterion.trim()) bad('rubric row without a criterion');
+    if (!isNum(r.earned) || !isNum(r.possible) || r.possible < 1 || r.earned < 0) bad('rubric row with invalid points');
+  }
+  if (typeof g.summary !== 'string' || !g.summary.trim()) bad('no summary');
+  if (typeof g.revisedResponse !== 'string' || !g.revisedResponse.trim()) bad('no upgraded version');
+  for (const k of ['strengths', 'improvements', 'annotations', 'revisionNotes']) if (!Array.isArray(g[k])) bad(`${k} is not a list`);
+}
+
 export function normalizeGrade(g) {
-  if (!g || typeof g !== 'object' || !Array.isArray(g.rubric) || !g.rubric.length) throw new SyntaxError('AI returned an incomplete grade');
+  validateGrade(g);
   const rubric = g.rubric.map((r) => {
     const possible = Math.max(1, int(r?.possible, 1));
     return { criterion: str(r?.criterion, 'Criterion'), possible, earned: Math.min(possible, Math.max(0, int(r?.earned))), explanation: str(r?.explanation) };

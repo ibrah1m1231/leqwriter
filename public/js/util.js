@@ -170,6 +170,7 @@ export function renderAnnotated(text, annotations) {
 
 // ---------- Confetti ----------
 export function confetti() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const c = document.getElementById('confetti');
   const ctx = c.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
