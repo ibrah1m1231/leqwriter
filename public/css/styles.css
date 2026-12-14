@@ -318,7 +318,8 @@ h1, h2, h3 { letter-spacing: -.025em; line-height: 1.1; margin: 0; }
 .panel::-webkit-scrollbar-thumb, .editor::-webkit-scrollbar-thumb { background: rgba(255,255,255,.1); border-radius: 8px; }
 .panel h4 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .14em; color: var(--violet); }
 .directions { font-size: 13px; color: var(--text-2); background: rgba(0,0,0,.2); border: 1px solid var(--border); padding: 12px 14px; border-radius: 12px; margin-bottom: 16px; white-space: pre-wrap; }
-.prompt-text { font-family: var(--serif); font-size: 21px; line-height: 1.4; margin-bottom: 16px; white-space: pre-wrap; }
+/* Prompts are read closely, often more than once: plain text font, not the display serif used for headings. */
+.prompt-text { font-family: var(--font); font-size: 17px; font-weight: 500; line-height: 1.65; color: var(--text); margin-bottom: 16px; white-space: pre-wrap; }
 .parts { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
 .part { display: flex; gap: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.03); border: 1px solid var(--border); font-size: 14.5px; }
 .part .pl { flex: none; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; font-size: 12.5px; background: var(--grad-soft); }
@@ -332,7 +333,7 @@ h1, h2, h3 { letter-spacing: -.025em; line-height: 1.1; margin: 0; }
 .stim-body { padding: 0 16px 16px; font-size: 14px; }
 .stim-body .attr { font-size: 12.5px; color: var(--muted); font-style: italic; margin-bottom: 10px; }
 .stim-body .txt { white-space: pre-wrap; line-height: 1.65; }
-.stim-body .txt.poem { font-family: var(--serif); font-size: 17px; }
+.stim-body .txt.poem { font-family: Georgia, 'Iowan Old Style', 'Palatino Linotype', serif; font-size: 16px; line-height: 1.75; }
 .stim-body .txt.code { font-family: var(--mono); font-size: 12.5px; background: rgba(0,0,0,.35); padding: 12px; border-radius: 10px; overflow-x: auto; white-space: pre; }
 table.data { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
 table.data caption { text-align: left; font-weight: 600; margin-bottom: 6px; color: var(--text-2); }
